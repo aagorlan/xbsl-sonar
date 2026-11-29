@@ -152,8 +152,7 @@ RULES: dict[str, RuleText] = {
             "<p><b>Находка:</b></p><ul>"
             "<li>в YAML — <code>РежимАутентификации: НеАутентифицированный</code>, "
             "право со значением <code>РазрешеноВсем</code> (в том числе "
-            "<code>Вызов: РазрешеноВсем</code> HTTP-сервиса), элемент "
-            "<code>ВидЭлемента: HttpСервис</code>;</li>"
+            "<code>Вызов: РазрешеноВсем</code> HTTP-сервиса);</li>"
             "<li>в XBSL — <code>КонтекстДоступа.Привилегированный()</code> в модуле элемента, "
             "у которого в паре <code>.yaml</code> задан "
             "<code>РежимАутентификации: НеАутентифицированный</code>.</li>"
@@ -1315,7 +1314,6 @@ def privileged_from_client(source: SourceFile) -> Iterable[Diagnostic]:
 _YAML_UNAUTH = re.compile(r"^\s*(РежимАутентификации|AuthenticationMode):\s*"
                           r"(НеАутентифицированный|NotAuthenticated)\s*$")
 _YAML_ALL = re.compile(r"^\s*([^\s:#][^:#]*?):\s*(РазрешеноВсем|AllowedForAll)\s*$")
-_YAML_HTTP = re.compile(r"^(ВидЭлемента|ElementKind):\s*(HttpСервис|HttpService)\s*$")
 
 
 def _pair_unauthenticated(source: SourceFile) -> bool:
@@ -1333,7 +1331,7 @@ def perimeter(source: SourceFile) -> Iterable[Diagnostic]:
     out: list[Diagnostic] = []
     if source.kind == "yaml":
         for n, line in enumerate(source.text.splitlines(), 1):
-            m = _YAML_UNAUTH.match(line) or _YAML_HTTP.match(line) or _YAML_ALL.match(line)
+            m = _YAML_UNAUTH.match(line) or _YAML_ALL.match(line)
             if m:
                 key = m.group(1).strip()
                 out.append(Diagnostic(

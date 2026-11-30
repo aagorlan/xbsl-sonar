@@ -1,6 +1,6 @@
 """Командная строка xbsl-sonar.
 
-    xbsl-sonar check IT [--help-dir docs/vendor] [--perimeter периметр.txt] [--sanitizers очистить]
+    xbsl-sonar check IT [--help-dir docs/vendor] [--perimeter периметр.txt] [--sanitizers имя_функции]
                     [--agreed согласовано.txt] [--min-period 60] [--max-accesses 3]
                     [--pd-entities Сущность,…] [--pd-journal Модуль.Метод,…]
                     [--incident-sinks Модуль.Метод,…]
@@ -715,8 +715,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--perimeter", help="перечень периметра для ПР-03: строки «путь: Ключ — причина»")
     c.add_argument("--agreed", help="согласованные находки ПР-02, ПР-04, ПР-05, ПР-07, ПР-16 и ПР-17: "
                                     "строки «путь: ПР-NN Ключ — причина»")
-    c.add_argument("--sanitizers", help="функции очистки разметки для ПР-04 через запятую; "
-                                        "по умолчанию «очистить»")
+    c.add_argument("--sanitizers", help="явно доверенные функции очистки разметки для ПР-04 через запятую")
     c.add_argument("--min-period", help="порог интервала таймера для ПР-16, секунды; по умолчанию 60")
     c.add_argument("--max-accesses", help="порог обращений к серверу и базе в обработчике формы "
                                           "для ПР-17; по умолчанию 3")

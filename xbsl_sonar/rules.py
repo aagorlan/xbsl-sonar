@@ -188,7 +188,7 @@ RULES: dict[str, RuleText] = {
             "контейнера из пары <code>.yaml</code>, если справа не <code>Ресурс{…}</code>;</li>"
             "<li>в ресурсе <code>.html</code> / <code>.js</code> — <code>.innerHTML = …</code> "
             "со значением, которое не строковый литерал, вне функции очистки "
-            "(по умолчанию <code>очистить</code>; параметр <code>--sanitizers</code>).</li>"
+            "(явный параметр <code>--sanitizers</code>).</li>"
             "</ul><p><b>Не находка:</b> контейнер с безопасным режимом по умолчанию — платформа "
             "запрещает в нём запуск скриптов; содержимое из ресурса; <code>innerHTML</code> "
             "внутри функции очистки или со строковым литералом; находка из перечня согласованных "
@@ -971,7 +971,6 @@ DEFAULT_MAX_ACCESSES = 3
 QUERIED_ENV = "XBSL_SONAR_QUERIED"
 # Функции очистки разметки для ПР-04 — параметр `--sanitizers` команды `check`.
 SANITIZERS_ENV = "XBSL_SONAR_SANITIZERS"
-DEFAULT_SANITIZERS = ("очистить",)
 
 
 @dataclass
@@ -1362,6 +1361,9 @@ _CALL = re.compile(r"^=\s*(\w+)\(\)$")
 # ни `</script>` из данных не закроют скрипт и не откроют свой
 _ESCAPED_LT = re.compile(r"\.Заменить\(\s*\"<\"\s*,\s*\"\\\\u003c\"\s*\)")
 _CONSTANT_RHS = re.compile(r"^(?:\s|\(|\)|\|\||\+|'[^']*'|\"[^\"]*\"|[A-ZА-ЯЁ_][A-ZА-ЯЁ0-9_]*(?:\[[^\]]*\])?)*$")
+_JS_STRING = r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\$]|\$(?!\{))*`)"""
+_JS_LITERAL_RHS = re.compile(rf"(?:\s|\(|\)|\+|\|\||{_JS_STRING})+")
+
 
 
 def _method_body(text: str, name: str) -> str | None:
@@ -1395,12 +1397,23 @@ def _unsafe_containers(text: str) -> list[tuple[str, int, str]]:
             continue
         indent = len(m.group(1)) + len(m.group(2) or "")
         props: dict[str, tuple[int, str]] = {}
-        for k in range(n + 1, len(lines)):
+        first = n
+        while first > 0:
+            previous = lines[first - 1]
+            if previous.strip() and len(previous) - len(previous.lstrip()) < indent:
+                if previous.lstrip().startswith("- "):
+                    first -= 1
+                break
+            first -= 1
+        for k in range(first, len(lines)):
             row = lines[k]
             if not row.strip():
                 continue
             own = len(row) - len(row.lstrip())
-            if own < indent or (own == indent - 2 and row.lstrip().startswith("-")):
+            if k == first and k < n and own < indent and row.lstrip().startswith("- "):
+                row = " " * indent + row.lstrip()[2:]
+                own = indent
+            if own < indent:
                 break
             km = _YAML_KEY.match(row)
             if km and len(km.group(1)) == indent:
@@ -1414,7 +1427,7 @@ def _unsafe_containers(text: str) -> list[tuple[str, int, str]]:
 
 def _sanitizers() -> set[str]:
     names = set(filter(None, os.environ.get(SANITIZERS_ENV, "").split(",")))
-    return names or set(DEFAULT_SANITIZERS)
+    return names
 
 
 def _function_ranges(text: str) -> list[tuple[str, int, int]]:
@@ -1474,13 +1487,21 @@ def unsanitized_html(source: SourceFile) -> Iterable[Diagnostic]:
         clean = _sanitizers()
         functions = _function_ranges(text)
         for m in _INNER_HTML.finditer(text):
-            end = text.find(";", m.end(1) - 1)
-            rhs = text[m.end(1) - 1:end if end >= 0 else len(text)]
-            if m.group(1) in ("'", '"', "`") or _CONSTANT_RHS.match(rhs):
+            start = m.end(1) - 1
+            literal = _JS_LITERAL_RHS.match(text, start)
+            if literal and re.match(r"[;}]|$|\r?\n", text[literal.end():]):
                 continue
+            end = text.find(";", start)
+            rhs = text[start:end if end >= 0 else len(text)]
+            if _CONSTANT_RHS.fullmatch(rhs):
+                symbols = re.findall(r"(?<![\w.])([A-ZА-ЯЁ_][A-ZА-ЯЁ0-9_]*)\[", rhs)
+                if symbols and all(re.search(rf"\b(?:const|let|var)\s+{re.escape(name)}\s*=\s*\{{", text)
+                                   for name in symbols):
+                    continue
             pos = m.start()
             inner = [f for f in functions if f[1] <= pos <= f[2]]
-            if inner and min(inner, key=lambda f: f[2] - f[1])[0] in clean:
+            surrounding = min(inner, key=lambda f: f[2] - f[1])[0] if inner else None
+            if surrounding in clean:
                 continue
             line = text.count("\n", 0, pos) + 1
             col = pos - (text.rfind("\n", 0, pos) + 1) + 1

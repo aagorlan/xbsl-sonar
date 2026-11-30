@@ -142,7 +142,7 @@ def test_inner_html_in_resource(tmp_path, monkeypatch, data_dir):
             </script>
         """,
     }
-    assert check(tmp_path, monkeypatch, data_dir, files) == [("Виджет.html", 12)]
+    assert check(tmp_path, monkeypatch, data_dir, files, "--sanitizers", "очистить") == [("Виджет.html", 12)]
 
 
 def test_other_sanitizer(tmp_path, monkeypatch, data_dir):
@@ -188,3 +188,24 @@ def test_agreed_needs_reason(tmp_path, monkeypatch, data_dir):
         "IT/Проект/Основное/Форма.yaml: ПР-04 КонтейнерHtml Текст\n", encoding="utf-8")
     files = {"Форма.yaml": контейнер("Ложь", "=Объект.Текст")}
     assert [имя for имя, _ in check(tmp_path, monkeypatch, data_dir, files, "--agreed", "согласовано.txt")] == ["Форма.yaml"]
+
+
+def test_template_with_interpolation_is_not_a_literal(tmp_path, monkeypatch, data_dir):
+    files = {"Ресурсы/widget.js": '''
+        target.innerHTML = `<p>fixed</p>`;
+        target.innerHTML = `<p>${value}</p>`;
+        target.innerHTML = '<p>' + value;
+    '''}
+    assert check(tmp_path, monkeypatch, data_dir, files) == [("widget.js", 2), ("widget.js", 3)]
+
+
+def test_container_properties_before_type(tmp_path, monkeypatch, data_dir):
+    files = {"view.yaml": '''
+        Содержимое:
+            -
+                Имя: Вывод
+                БезопасныйРежим: Ложь
+                Содержимое: =Данные
+                Тип: КонтейнерHtml
+    '''}
+    assert check(tmp_path, monkeypatch, data_dir, files) == [("view.yaml", 5)]

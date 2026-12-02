@@ -2334,17 +2334,33 @@ def _secret_in_yaml(source: SourceFile) -> list[Diagnostic]:
         m = _YAML_DEFAULT.match(line)
         if not m or not _secret_like(_literal(m.group(3))):
             continue
-        ind = len(m.group(1))
+        ind = len(m.group(1)) + (2 if line.lstrip().startswith("- ") else 0)
         name, kind = "", ""
-        for k in range(n - 1, -1, -1):
-            if lines[k].strip() and _indent(lines[k]) < ind:
+        # Scan the same mapping on either side of DefaultValue. A list item's
+        # first field can be on the dash line, one level above its other fields.
+        start = n
+        if not line.lstrip().startswith("- "):
+            while start > 0:
+                previous = lines[start - 1]
+                if previous.strip() and not previous.lstrip().startswith("#") and _indent(previous) < ind:
+                    if previous.lstrip().startswith("- "):
+                        start -= 1
+                    break
+                start -= 1
+        for k in range(start, len(lines)):
+            entry = lines[k]
+            if k > n and entry.strip() and not entry.lstrip().startswith("#") and _indent(entry) < ind:
                 break
-            key = _YAML_ITEM_KEY.match(lines[k])
-            if key and len(key.group(1)) + (2 if lines[k].lstrip().startswith("-") else 0) == ind:
-                if key.group(2) in ("Имя", "Name"):
-                    name = key.group(3)
-                else:
-                    kind = key.group(3)
+            key = _YAML_ITEM_KEY.match(entry)
+            if not key:
+                continue
+            key_indent = len(key.group(1)) + (2 if entry.lstrip().startswith("- ") else 0)
+            if key_indent != ind:
+                continue
+            if key.group(2) in ("Имя", "Name"):
+                name = _literal(key.group(3))
+            else:
+                kind = _literal(key.group(3))
         if _SECRET_NAME.search(name) or _APP_SECRET.search(kind):
             out.append(Diagnostic(
                 source.rel, n + 1, ind + 1, "ПР-06", Severity.WARNING,

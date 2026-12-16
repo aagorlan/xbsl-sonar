@@ -30,7 +30,8 @@ from xbsl_sonar.rules import (INTERFACE_RIGHTS_ENV, INTERFACE_GUARDS_ENV, INTERF
                                RULE_IDS, RULES, SANITIZERS_ENV, SERVER_ENV, UNGUARDED_ENV)
 
 _METHOD = re.compile(r"^\s*(?:статический\s+|static\s+)?(?:метод|method)\s+(\w+)", re.IGNORECASE)
-_CURRENT_USER = re.compile(r"\b(?:ТекущийПользователь|CurrentUser)\b")
+# Одноимённый параметр может прийти от клиента. Доверяем только свойству модуля платформы.
+_CURRENT_USER = re.compile(r"(?<![\w.])(?:Пользователи|Users)\s*\.\s*(?:ТекущийПользователь|CurrentUser)\b")
 _QUERY = re.compile(r"(?<![\w.])(?:Запрос|Query)\s*\{")
 
 

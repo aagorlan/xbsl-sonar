@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import textwrap
 from pathlib import Path
 
@@ -186,3 +187,78 @@ def test_exception_mark_closes_finding(tmp_path, monkeypatch, data_dir):
     found = json.loads((tmp_path / "находки.json").read_text(encoding="utf-8"))["findings"]
     assert [(f["rule"], f["line"], f["debt"]) for f in found] == [("ПР-05", 3, "ТД-1")]
     assert code == 0
+
+
+@pytest.mark.parametrize("name", ["ТекущийПользователь", "CurrentUser"])
+def test_caller_supplied_identity_is_not_a_server_check(tmp_path, monkeypatch, data_dir, name):
+    assert check(tmp_path, monkeypatch, data_dir, f"""
+        @НаСервере @ДоступноСКлиента
+        метод Заполнить(Параметр: Объект?)
+            Подготовить(Параметр как Сотрудники.Ссылка)
+            исп КонтекстДоступа.Привилегированный()
+            Данные.Заполнить()
+        ;
+        @НаСервере
+        метод Подготовить({name}: Сотрудники.Ссылка)
+            возврат {name}.Представление()
+        ;
+    """) == [("ПР-05", 2)]
+
+
+@pytest.mark.parametrize("prop", ["Пользователи.ТекущийПользователь", "Users.CurrentUser"])
+def test_identity_read_from_server_module(tmp_path, monkeypatch, data_dir, prop):
+    assert check(tmp_path, monkeypatch, data_dir, f"""
+        @НаСервере @ДоступноСКлиента
+        метод Обновить()
+            если не Разрешено()
+                возврат
+            ;
+            исп КонтекстДоступа.Привилегированный()
+            Данные.Обновить()
+        ;
+        @НаСервере
+        метод Разрешено(): Булево
+            возврат {prop}?.Администратор ?? Ложь
+        ;
+    """) == []
+
+
+@pytest.mark.parametrize("value", ["ТекущийПользователь", "Данные.CurrentUser", "Данные.Пользователи.ТекущийПользователь"])
+def test_name_in_condition_does_not_establish_identity(tmp_path, monkeypatch, data_dir, value):
+    assert check(tmp_path, monkeypatch, data_dir, f"""
+        @НаСервере @ДоступноСКлиента
+        метод Записать(ТекущийПользователь: Объект?, Данные: Объект)
+            если {value} == Неопределено
+                возврат
+            ;
+            исп КонтекстДоступа.Привилегированный()
+            Обновить()
+        ;
+    """) == [("ПР-05", 2)]
+
+
+def test_vendor_direct_and_group_contexts(tmp_path, monkeypatch, data_dir):
+    vendor = os.environ.get("XBSL_VENDOR_DEMO")
+    if not vendor:
+        pytest.skip("Для сверки ПР-05 укажите каталог XBSL_VENDOR_DEMO")
+    root = Path(vendor).resolve()
+    expected = {
+        ("Practic", "УправлениеДемоДанными.xbsl", "ЗаполнитьДанные"),
+        ("Анкетирование", "ТаблицаРолейПрофилей.xbsl", "ПересчитатьРазрешенияДоступа"),
+        ("РассылкиИУведомления", "ПанельУправленияПодписками.xbsl", "ДействующиеПодписки"),
+        ("СборИдейИПожеланий", "ПересчетДоступов.xbsl", "ПересчитатьРазрешения"),
+        ("СборИдейИПожеланий", "ПересчетДоступов.xbsl", "ПересчитатьКлючиДоступа"),
+    }
+    packages = sorted({pkg for pkg, _, _ in expected} | {"DemoCRM", "Форум", "БазаЗнаний"})
+    assert all((root / pkg).is_dir() for pkg in packages)
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "vendor.json"
+    cli.main(["check", *(str(root / pkg) for pkg in packages), "--data-dir", str(data_dir),
+              "--rules", "ПР-05", "--json", str(output)])
+    findings = json.loads(output.read_text(encoding="utf-8"))["findings"]
+    actual = []
+    for finding in findings:
+        path = Path(finding["path"])
+        package = next(pkg for pkg in packages if pkg in path.parts)
+        actual.append((package, path.name, finding["message"].split(":")[0].split()[-1]))
+    assert sorted(actual) == sorted(expected)

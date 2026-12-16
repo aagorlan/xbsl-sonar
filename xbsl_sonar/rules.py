@@ -1094,6 +1094,13 @@ def access_in_loop(source: SourceFile) -> Iterable[Diagnostic]:
     return out
 
 
+def _current_user_at(toks: list, i: int) -> bool:
+    """Свойство платформы, без одноимённых параметров и полей других объектов."""
+    return (toks[i].value in _CURRENT_USER and i >= 2 and toks[i - 1].value == "."
+            and toks[i - 2].value in {"Пользователи", "Users"}
+            and (i < 3 or toks[i - 3].value != "."))
+
+
 def _reference_params(toks: list, i: int) -> list[str]:
     """Имена параметров метода (токен `метод` с индексом i), тип которых — `….Ссылка`."""
     k = i + 2
@@ -1202,7 +1209,7 @@ def reference_from_client(source: SourceFile) -> Iterable[Diagnostic]:
                 method[4] = True
             elif t.value in _RIGHT_CHECK and not method[4]:
                 method[5] = True
-            elif t.value in _CURRENT_USER and t.line == condition and not method[4]:
+            elif _current_user_at(toks, i) and t.line == condition and not method[4]:
                 method[5] = True
             elif i + 1 < len(toks) and toks[i + 1].value == "(" and not (
                     prev is not None and prev.kind == "KEYWORD" and prev.canonical == "METHOD"):
@@ -1295,7 +1302,7 @@ def privileged_from_client(source: SourceFile) -> Iterable[Diagnostic]:
             elif method is not None:
                 if t.value in _RIGHT_CHECK and not method[3]:
                     method[4] = True
-                elif t.value in _CURRENT_USER and t.line == condition:
+                elif _current_user_at(toks, i) and t.line == condition:
                     method[4] = True
                 elif i + 1 < len(toks) and toks[i + 1].value == "(" and not (
                         prev is not None and prev.kind == "KEYWORD" and prev.canonical == "METHOD"):

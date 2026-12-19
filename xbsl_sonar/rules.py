@@ -544,8 +544,8 @@ RULES: dict[str, RuleText] = {
             "<code>КлиентHttp.СоздатьЗапрос</code>, если в нём:</p><ul>"
             "<li>параметр метода с <code>@ДоступноСКлиента</code> или параметр типа "
             "<code>HttpСервисЗапрос</code> — прямо или через локальную переменную;</li>"
-            "<li>реквизит хранимого объекта — <code>…Объект.Поле</code>, <code>…Ссылка.Поле</code>, "
-            "<code>…Запись.Поле</code>.</li></ul>"
+            "<li>поле объекта, ссылки или записи по объявленному типу параметра "
+            "либо после загрузки объекта или записи.</li></ul>"
             "<p><b>Не находка:</b> строковый литерал, в том числе с подстановкой; вызов метода "
             "без параметров (<code>АдресСервера()</code>); константа; параметр серверного метода "
             "без доступа с клиента — адрес ему выбирает код.</p>"
@@ -569,7 +569,7 @@ RULES: dict[str, RuleText] = {
             "изменённый протокол, подложенный запрос) роняет метод исключением приведения "
             "в произвольном месте, а то и передаёт дальше значение не того вида.</p>"
             "<p><b>Находка:</b> <code>СериализацияJson.ПрочитатьОбъект</code>, у которого первый "
-            "аргумент содержит <code>.Тело</code> или <code>ТелоЗапроса</code> (прямо или через "
+            "аргумент содержит тело HTTP, поле хранимой записи или поле параметров с телом запроса (прямо или через "
             "локальную переменную, в том числе ответ <code>…Выполнить()</code>), второй — "
             "<code>Тип&lt;Соответствие&lt;Строка, Объект…&gt;&gt;</code>, "
             "<code>Тип&lt;Соответствие&lt;Строка, неизвестно&gt;&gt;</code>, <code>Тип&lt;Объект…&gt;</code> "
@@ -671,7 +671,7 @@ RULES: dict[str, RuleText] = {
             "платформа строит сама, — у регистра сведений без периодичности по измерениям "
             "в порядке их описания, у справочника по <code>Ссылка</code> и по "
             "<code>Наименование</code> + <code>Ссылка</code>; (в) начинается с поля, которого нет "
-            "ни в одном запросе проекта и ни в отборе или сортировке динамического списка.</p>"
+            "в запросах к этой таблице и в отборе или сортировке её динамического списка.</p>"
             "<p><b>Не находка:</b> индекс по полю, которым отбирают, соединяют или сортируют "
             "в запросах; индекс, которого нет среди других как начала; дополнительные поля "
             "индекса.</p>"
@@ -781,7 +781,7 @@ RULES: dict[str, RuleText] = {
             "<p><b>Находка:</b> <code>ПерейтиПоСсылке(…)</code> или "
             "<code>Аутентификация.ЗавершитьТекущийСеанс(…)</code>, адрес которого получен извне: "
             "параметр обработчика <code>ПриОткрытииПоСсылке</code> или параметр типа "
-            "<code>ПараметрыUrl</code>, <code>Параметры.Получить…(…)</code>, значение поля формы "
+            "<code>ПараметрыUrl</code>, значение поля формы "
             "(<code>Компоненты.Имя.Значение</code>), результат скрипта контейнера HTML "
             "(<code>ВызватьМетод</code>), тело HTTP-запроса или ответа, параметр-запрос "
             "HTTP-сервиса — напрямую или через переменную метода.</p>"
@@ -965,7 +965,7 @@ UNBOUNDED_ENV = "XBSL_SONAR_UNBOUNDED"
 # Порог обращений к серверу и базе в обработчике формы для ПР-17 — параметр `--max-accesses`.
 MAX_ACCESSES_ENV = "XBSL_SONAR_MAX_ACCESSES"
 DEFAULT_MAX_ACCESSES = 3
-# Слова, которые встречаются в запросах проекта и в отборах и сортировке динамических списков
+# Пары таблица.поле из запросов, отборов и сортировки динамических списков
 # (для ПР-20), — по строке; набор собирает `check` (`queried_words`) и кладёт файлом.
 # Здесь — путь к этому файлу. Пусто — набора нет, вторая половина ПР-20 не проверяется.
 QUERIED_ENV = "XBSL_SONAR_QUERIED"
@@ -1744,7 +1744,8 @@ def timer_to_server(source: SourceFile) -> Iterable[Diagnostic]:
     bodies = _method_bodies(toks)
     out: list[Diagnostic] = []
     for i, t in enumerate(toks):
-        if (t.kind != "IDENT" or t.value not in _TIMER or i + 1 >= len(toks)
+        if (t.kind != "IDENT" or t.value not in _TIMER or (i and toks[i - 1].value in (".", "?."))
+                or i + 1 >= len(toks)
                 or toks[i + 1].value != "("):
             continue
         args, _ = _arguments(toks, i + 1)
@@ -2729,7 +2730,7 @@ _FORM_UPLOAD = re.compile(r"^\s*(?:Объект|Object)\.(\w+)\s*=\s*(?:Загр
                           r"\s*(?:НачатьЗагрузку|StartUpload)\s*\(", re.MULTILINE)
 _SIZE_CHECK = re.compile(r"\.\s*(?:Размер|Size)\b(?:\s*\(\s*\))?\s*(?:<=?|>=?)(?!-)"
                          r"|(?<!-)(?:<=?|>=?)\s*[\w.!?]*\.\s*(?:Размер|Size)\b")
-_TYPE_FIELD = re.compile(r"\b(?:ТипСодержимого|РасширениеФайла|ContentType|FileExtension)\b")
+_TYPE_FIELD = re.compile(r"\.\s*(?:ТипСодержимого|РасширениеФайла|ContentType|FileExtension)\b")
 _CONDITION = re.compile(r"^\s*(?:если|иначе\s+если|когда|выбор|if|else\s+if|case|when)\b", re.IGNORECASE)
 _REFUSAL = re.compile(r"^\s*(?:выбросить|возврат|throw|return)\b", re.IGNORECASE)
 # Разбор, который сам отвергает чужое: картинка — только на уровне тела метода (в ветке
@@ -2769,7 +2770,7 @@ def _upload_checks(lines: list[str]) -> tuple[bool, bool]:
             if line.strip() not in ("", ";") and not line.lstrip().startswith("//")]
     base = min((_indent(line) for line in body), default=0)
     for k, line in enumerate(body):
-        if _CONDITION.match(line) and _TYPE_FIELD.search(line):
+        if _CONDITION.match(line) and _TYPE_FIELD.search(_strip_literals(_code_part(line))):
             nxt = body[k + 1] if k + 1 < len(body) else ""
             if _indent(nxt) > _indent(line) and _REFUSAL.match(nxt):
                 typed = True
@@ -2978,18 +2979,29 @@ def swallowed_exception(source: SourceFile) -> Iterable[Diagnostic]:
 _LIKE = re.compile(r'\b(?:ПОДОБНО|LIKE)\s+(?:"([%_])|%\{\s*"([%_])|[%&](\w+))', re.IGNORECASE)
 
 
-def _leading_wildcard_params(text: str) -> set[str]:
-    """Имена, которым в модуле присваивается строка, начинающаяся с `%` или `_`."""
-    return {m.group(1) for m in re.finditer(r'(\w+)\s*=\s*"[%_]', text)}
+def _update_wildcards(text: str, wild: set[str]) -> None:
+    """Учитывать присваивания перед запросом в пределах одного метода."""
+    for line in text.splitlines():
+        if _TEXT_METHOD.match(line):
+            wild.clear()
+        if match := _ASSIGN.match(_code_part(line)):
+            name, expr = match.groups()
+            if re.match(r'"[%_]', expr):
+                wild.add(name)
+            else:
+                wild.discard(name)
 
 
 @rule("ПР-18", "ПОДОБНО с шаблоном от начала строки", "D", severity=Severity.WARNING)
 def like_leading_wildcard(source: SourceFile) -> Iterable[Diagnostic]:
     if source.kind != "xbsl":
         return []
-    wild = _leading_wildcard_params(source.text)
     out: list[Diagnostic] = []
+    wild: set[str] = set()
+    offset = 0
     for start, end in query_ranges(source):
+        _update_wildcards(source.text[offset:start], wild)
+        offset = end
         for m in _LIKE.finditer(source.text, start, end):
             line_start = source.text.rfind("\n", 0, m.start()) + 1
             if "//" in source.text[line_start:m.start()]:
@@ -3011,7 +3023,10 @@ def like_leading_wildcard(source: SourceFile) -> Iterable[Diagnostic]:
 _HTTP_URL_METHODS = ("СБазовымUrl", "ЗапросGet", "ЗапросPost", "ЗапросPut", "ЗапросPatch",
                      "ЗапросDelete", "ЗапросHead", "ЗапросOptions", "ЗапросTrace", "ЗапросConnect")
 _HTTP_URL_CALL = re.compile(r"(?<![\w])(" + "|".join(_HTTP_URL_METHODS) + r"|СоздатьЗапрос)\s*\(")
-_STORED_FIELD = re.compile(r"(?<![\w.])\w*(?:Объект|Ссылка|Запись)\.\w+(?![\w(]|\s*\()")
+_STORED_TYPE = re.compile(
+    r"\b(\w+)\s*:\s*\w+\.(?:Объект|Запись|Ссылка|Object|Record|Ref)\b")
+_LOADED = re.compile(r"\.\s*(?:ЗагрузитьОбъект|ЗагрузитьЗапись|LoadObject|LoadRecord)\s*\(")
+_FIELD_READ = re.compile(r"(?<![\w.])(\w+)\s*[!?]?\.\s*(\w+)(?![\w(]|\s*\()")
 _ASSIGN = re.compile(r"^\s*(?:(?:знч|пер|исп)\s+)?(\w+)(?:\s*:\s*[^=]+?)?\s*=(?!=)\s*(.+)$")
 _PARAM_NAME = re.compile(r"[(,]\s*(\w+)\s*:")
 
@@ -3056,16 +3071,16 @@ def _strip_literals(expr: str) -> str:
 _FIXED_HOST = re.compile(r'^\s*"[a-zA-Z]+://[^"/%]+/')
 
 
-def _tainted_by(expr: str, tainted: dict[str, str]) -> str | None:
+def _tainted_by(expr: str, tainted: dict[str, str], stored: set[str]) -> str | None:
     if _FIXED_HOST.match(expr):
         return None
     expr = _strip_literals(expr)
     for name, why in tainted.items():
         if re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", expr):
             return why
-    m = _STORED_FIELD.search(expr)
-    if m:
-        return f"реквизит хранимого объекта {m.group(0)}"
+    for m in _FIELD_READ.finditer(expr):
+        if m[1] in stored:
+            return f"реквизит хранимого объекта {m[0]}"
     return None
 
 
@@ -3076,6 +3091,7 @@ def http_url_from_user(source: SourceFile) -> Iterable[Diagnostic]:
     out: list[Diagnostic] = []
     for name, line, ann, header, lines in _methods_with_headers(source.text):
         tainted: dict[str, str] = {}
+        stored = set(_STORED_TYPE.findall(header))
         if ann & _FROM_CLIENT:
             for p in _PARAM_NAME.findall(header):
                 tainted[p] = f"параметр {p} приходит с клиента"
@@ -3091,7 +3107,7 @@ def http_url_from_user(source: SourceFile) -> Iterable[Diagnostic]:
                 index = 1 if method == "СоздатьЗапрос" else 0
                 if len(args) <= index:
                     continue
-                why = _tainted_by(args[index], tainted)
+                why = _tainted_by(args[index], tainted, stored)
                 if why is None:
                     continue
                 out.append(Diagnostic(
@@ -3102,7 +3118,11 @@ def http_url_from_user(source: SourceFile) -> Iterable[Diagnostic]:
                 ))
             a = _ASSIGN.match(code)
             if a and a.group(1) not in tainted:
-                why = _tainted_by(a.group(2), tainted)
+                if _LOADED.search(a[2]) or a[2].strip() in stored or _STORED_TYPE.search(code):
+                    stored.add(a[1])
+                else:
+                    stored.discard(a[1])
+                why = _tainted_by(a[2], tainted, stored)
                 if why is not None:
                     tainted[a.group(1)] = why
     return out
@@ -3110,7 +3130,7 @@ def http_url_from_user(source: SourceFile) -> Iterable[Diagnostic]:
 
 # ПР-12: внешний JSON без проверки структуры.
 _JSON_READ = re.compile(r"СериализацияJson\.ПрочитатьОбъект\s*\(")
-_EXTERNAL_BODY = re.compile(r"\.Тело(?![\w])|(?<![\w])ТелоЗапроса(?![\w])|\.Выполнить\s*\(\s*\)")
+_EXTERNAL_BODY = re.compile(r"\.Тело(?![\w])|\.Выполнить\s*\(\s*\)")
 _UNTYPED = re.compile(r"Тип\s*<\s*(?:Соответствие\s*<\s*Строка\s*,\s*(?:Объект|неизвестно)|Объект|Массив\s*<\s*Объект)")
 _TRY_OPEN = re.compile(r"^\s*попытка\s*$")
 _TRY_CLOSE = re.compile(r"^\s*(?:поймать|вконце)\b")
@@ -3123,13 +3143,47 @@ def _external_source(expr: str, external: set[str]) -> bool:
     return any(re.search(rf"(?<![\w.]){re.escape(n)}(?![\w])", expr) for n in external)
 
 
+_BODY_CONSTRUCTOR = re.compile(r"\b(?:новый|new)\s+(\w+(?:\.\w+)?)\s*\(")
+_TYPED_PARAMETER = re.compile(r"[(,]\s*(\w+)\s*:\s*(\w+(?:\.\w+)?)")
+
+
+def _body_fields(text: str) -> set[tuple[str, str]]:
+    """Пары (тип, поле) для именованных аргументов с телом входного запроса."""
+    fields = set()
+    for _, _, _, header, lines in _methods_with_headers(text):
+        requests = set(_HTTP_PARAM.findall(header))
+        if not requests:
+            continue
+        for _, stmt in _statements(list(enumerate(lines))):
+            for ctor in _BODY_CONSTRUCTOR.finditer(stmt):
+                for arg in _call_args(stmt, ctor.end() - 1):
+                    field = _ASSIGN.match(arg.strip())
+                    if field and _external_source(field[2], requests):
+                        fields.add((ctor[1], field[1]))
+            if assignment := _ASSIGN.match(stmt):
+                if _external_source(assignment[2], requests) and not _BODY_CONSTRUCTOR.match(assignment[2]):
+                    requests.add(assignment[1])
+                else:
+                    requests.discard(assignment[1])
+    return fields
+
+
 @rule("ПР-12", "Внешний JSON без проверки структуры", "S", severity=Severity.WARNING)
 def json_without_structure(source: SourceFile) -> Iterable[Diagnostic]:
     if source.kind != "xbsl":
         return []
     out: list[Diagnostic] = []
+    fields = _body_fields(source.text)
     for name, line, _ann, header, lines in _methods_with_headers(source.text):
         external: set[str] = set(_HTTP_PARAM.findall(header))
+        types = dict(_TYPED_PARAMETER.findall(header))
+        stored = set(_STORED_TYPE.findall(header))
+
+        def from_input(expr: str) -> bool:
+            return _external_source(expr, external) or any(
+                m[1] in stored or (types.get(m[1]), m[2]) in fields
+                for m in _FIELD_READ.finditer(_strip_literals(expr)))
+
         tries = 0
         for idx, text_line in enumerate(lines):
             k = line + 1 + idx
@@ -3147,14 +3201,24 @@ def json_without_structure(source: SourceFile) -> Iterable[Diagnostic]:
                 joined += " " + _code_part(lines[idx + extra]).strip()
             a = _ASSIGN.match(code)
             if m is None:
-                if a and a.group(1) not in external and _external_source(a.group(2), external):
-                    external.add(a.group(1))
+                if a:
+                    if ctor := _BODY_CONSTRUCTOR.match(a[2]):
+                        types[a[1]] = ctor[1]
+                        external.discard(a[1])
+                    elif from_input(a[2]):
+                        external.add(a[1])
+                    else:
+                        external.discard(a[1])
+                        if _LOADED.search(a[2]) or a[2].strip() in stored:
+                            stored.add(a[1])
+                        elif a[2].strip() in types:
+                            types[a[1]] = types[a[2].strip()]
                 continue
             args = _call_args(joined, joined.find("(", m.start()))
             if len(args) < 2 or tries > 0:
                 continue
             # Запятая внутри `Тип<Соответствие<Строка, Объект>>` делит аргумент: тип — весь хвост
-            if not _external_source(args[0], external) or not _UNTYPED.search(",".join(args[1:])):
+            if not from_input(args[0]) or not _UNTYPED.search(",".join(args[1:])):
                 continue
             if a is None and idx > 0:
                 prev = re.match(r"^\s*(?:(?:знч|пер)\s+)?(\w+)(?:\s*:\s*[^=]+?)?\s*=\s*$", _code_part(lines[idx - 1]))
@@ -3236,7 +3300,8 @@ def query_text_from_strings(source: SourceFile) -> Iterable[Diagnostic]:
 
 
 # ПР-14: результат запроса без `исп` — метод вызван прямо на результате `Выполнить()`.
-_RESULT_EMPTY = re.compile(r"\.Выполнить\(\)\s*\.Пусто\(\)")
+_QUERY_SOURCE = re.compile(r"новый\s+(?:Произвольный)?Запрос\s*\(|Запрос\s*\{")
+_RESULT_EMPTY = re.compile(r"\.\s*Выполнить\(\)\s*\.\s*Пусто\(\)")
 
 
 @rule("ПР-14", "Результат запроса не через исп", "D", severity=Severity.WARNING)
@@ -3245,9 +3310,24 @@ def query_result_not_disposed(source: SourceFile) -> Iterable[Diagnostic]:
         return []
     out: list[Diagnostic] = []
     for name, line, _ann, _header, lines in _methods_with_headers(source.text):
+        queries = set(re.findall(r"\b(\w+)\s*:\s*(?:Произвольный)?Запрос\b", _header))
+        prefix = ""
         for idx, text_line in enumerate(lines):
-            m = _RESULT_EMPTY.search(_code_part(text_line))
-            if m:
+            code = _strip_literals(_code_part(text_line))
+            if a := _ASSIGN.match(code):
+                if (_QUERY_SOURCE.match(a[2]) or a[2].strip() in queries):
+                    queries.add(a[1])
+                else:
+                    queries.discard(a[1])
+            m = _RESULT_EMPTY.search(code)
+            if m is None:
+                prefix = "" if code.strip() == ";" else prefix + code + "\n"
+                continue
+            before = (prefix + code[:m.start()]).rstrip()
+            prefix = ""
+            receiver = re.search(r"(?<![\w.])(\w+)$", before)
+            if ((receiver and receiver[1] in queries)
+                    or re.search(r"\bЗапрос\s*\{[^;]*\}$|\bновый\s+(?:Произвольный)?Запрос\s*\([^;]*\)$", before)):
                 out.append(Diagnostic(
                     source.rel, line + 1 + idx, m.start() + 2, "ПР-14", Severity.WARNING,
                     f"Метод '{name}': результат запроса проверяется на пустоту без исп и не "
@@ -3399,6 +3479,7 @@ def excessive_index(source: SourceFile) -> Iterable[Diagnostic]:
                 ("индекс платформы по наименованию", ["Наименование", "Ссылка"])]
     indexes = [_index(item) for item in _items(sections["Индексы"][1])]
     queried = _queried()
+    table = sections.get("Имя", (source.path.stem, []))[0]
     out: list[Diagnostic] = []
     for i, (name, at, fields) in enumerate(indexes):
         if not fields:
@@ -3412,11 +3493,11 @@ def excessive_index(source: SourceFile) -> Iterable[Diagnostic]:
                 f"Индекс «{name}» ({', '.join(fields)}) повторяет начало, которое уже даёт {cover}. "
                 f"Удалить его: база обновляет каждый индекс при каждой записи.",
             ))
-        elif queried is not None and fields[0] not in queried:
+        elif queried is not None and f"{table}.{fields[0]}" not in queried:
             out.append(Diagnostic(
                 source.rel, at, 1, "ПР-20", Severity.WARNING,
-                f"Индекс «{name}» начинается с поля «{fields[0]}», которого нет ни в одном запросе "
-                f"проекта и ни в отборе или сортировке списка. Удалить индекс или описать, где по полю ищут.",
+                f"Индекс «{name}» начинается с поля «{fields[0]}», которого нет в запросах "
+                f"к таблице «{table}» и в отборе или сортировке списка. Удалить индекс или описать, где по полю ищут.",
             ))
     return out
 
@@ -3426,7 +3507,7 @@ def excessive_index(source: SourceFile) -> Iterable[Diagnostic]:
 _FORM_DATA_ACCESS = re.compile(
     r"(?<![\w.])(?:Запрос|Query)\s*\{"
     r"|\.\s*(?:ЗагрузитьЗапись|ЗагрузитьОбъект|ПолучитьОбъект|LoadRecord|LoadObject|GetObject)\s*\("
-    r"|\b(?:НаборЗаписей|RecordSet)\b"
+    r"|\.\s*(?:НаборЗаписей|RecordSet)\s*\("
 )
 
 
@@ -3436,8 +3517,18 @@ def data_access_in_form(source: SourceFile) -> Iterable[Diagnostic]:
         return []
     out: list[Diagnostic] = []
     for name, line, _ann, _header, lines in _methods_with_headers(source.text):
+        records = set(re.findall(r"\b(\w+)\s*:\s*\w+\.(?:НаборЗаписей|RecordSet)\b", _header))
         for idx, raw in enumerate(lines):
-            m = _FORM_DATA_ACCESS.search(_strip_literals(_code_part(raw)))
+            code = _strip_literals(_code_part(raw))
+            m = _FORM_DATA_ACCESS.search(code)
+            if a := _ASSIGN.match(code):
+                if re.search(r"\.\s*(?:НаборЗаписей|RecordSet)\s*\(", a[2]) or a[2].strip() in records:
+                    records.add(a[1])
+                else:
+                    records.discard(a[1])
+            if not m and records:
+                m = next((call for call in _TEXT_CALL.finditer(code) if call[1] in records
+                          and call[2] in {"Прочитать", "Записать", "Read", "Write"}), None)
             if not m:
                 continue
             what = m.group(0).rstrip("({ ").lstrip(". ")
@@ -3460,8 +3551,8 @@ _HEADERS = re.compile(r"\b(?:Заголовки|Headers)\s*\.\s*(?:Получи�
 # Работа с данными: запрос, повышение прав, чтение и запись объектов и записей
 _TOUCHES_DATA = re.compile(
     r"(?<![\w.])(?:Запрос|Query)\s*\{"
-    r"|\b(?:Привилегированный|Privileged|ЗагрузитьОбъект|ЗагрузитьЗапись|ПолучитьОбъект|НаборЗаписей"
-    r"|LoadObject|LoadRecord|GetObject|RecordSet)\b"
+    r"|\.\s*(?:ЗагрузитьОбъект|ЗагрузитьЗапись|ПолучитьОбъект|НаборЗаписей"
+    r"|LoadObject|LoadRecord|GetObject|RecordSet)\s*\("
     r"|\.\s*(?:Записать|Удалить|Write|Delete)\s*\("
 )
 _CHAIN_HEAD = re.compile(r"(?<![\w.])([А-ЯЁA-Z]\w*)\s*\.\s*\w+(?:\s*\.\s*\w+)*\s*\(")
@@ -3550,7 +3641,7 @@ def _touches_data(header: str, parts: list[str]) -> bool:
     """Обработчик работает с данными: запрос, повышение прав, объекты — или зовёт другой модуль,
     за которым их не видно. Свои переменные, параметры и сериализация — не другой модуль."""
     text = header + "\n" + "\n".join(parts)
-    if _TOUCHES_DATA.search(text):
+    if _TOUCHES_DATA.search(text) or _ELEVATED.search(_strip_literals(text)):
         return True
     own = set(_PLAIN_TYPES)
     for m in _LOCAL.finditer(text):
@@ -3564,7 +3655,9 @@ def _touches_data(header: str, parts: list[str]) -> bool:
 # Без повышения прав обработчик работает с данными по правам вызывающего — анонима; данные ему
 # открыты, только если права сущности выданы всем: значение `РазрешеноВсем` в YAML или ключ
 # `КлючДоступаДляВсех` в расчёте разрешений. Прав для неавторизованных нет — платформа откажет сама.
-_ELEVATED = re.compile(r"\b(?:Привилегированный|Privileged|Дополнить|Extend)\s*\(")
+_ELEVATED = re.compile(
+    r"(?<![\w.])(?:КонтекстДоступа|AccessContext)\s*\.\s*"
+    r"(?:Привилегированный|Privileged|Дополнить|Extend)\s*\(")
 _DATA_KIND = re.compile(r"^ВидЭлемента:\s*(?:Справочник|Документ|РегистрСведений|РегистрНакопления|НаборКонстант"
                         r"|ПланОбмена|Catalog|Document|InformationRegister|AccumulationRegister|ConstantsSet)\s*$",
                         re.MULTILINE)
@@ -3631,7 +3724,7 @@ def _reaches_anonymous_data(source: SourceFile, handler: str) -> bool:
                 continue
             seen.add((directory, module, method))
             code = "\n".join(_code_part(line) for line in methods[method].splitlines())
-            if _ELEVATED.search(code):
+            if _ELEVATED.search(_strip_literals(code)):
                 return True
             names = {module} | set(_FROM_TABLE.findall(code)) | set(_HEAD_NAME.findall(code))
             for name in names & entities.keys():
@@ -3891,8 +3984,6 @@ _REDIRECT_SOURCES = (
     (re.compile(r"\.ВызватьМетод\s*\("), "результат скрипта контейнера HTML"),
     (re.compile(r"(?<![\w])Компоненты\.\w+\.(?:Значение|ТекстРедактирования)(?![\w])"), "значение поля формы"),
     (re.compile(r"\.Тело(?![\w])"), "тело HTTP-запроса или ответа"),
-    (re.compile(r"(?<![\w])Параметры\s*\.\s*(?:Получить|ПолучитьПервый|ПолучитьИлиНеопределено|ПолучитьВсе)\s*\("),
-     "параметр адреса"),
 )
 
 
@@ -3917,7 +4008,7 @@ def open_redirect(source: SourceFile) -> Iterable[Diagnostic]:
     for name, line, _annotations, header, body in _methods_with_headers(source.text):
         tainted: dict[str, str] = {}
         flat = header.replace("\n", " ")
-        if name == "ПриОткрытииПоСсылке":
+        if name == "ПриОткрытииПоСсылке" and "Обработчик" in _annotations:
             for p in _PARAM_NAME.findall(flat):
                 tainted[p] = f"параметр {p} — адрес, по которому открыли страницу"
         for p in _URL_PARAMS.findall(flat):
@@ -3957,7 +4048,10 @@ def open_redirect(source: SourceFile) -> Iterable[Diagnostic]:
 # и зависший сервис держит сеанс сервера без конца. Предел соединения ответа не ограничивает.
 # Клиент или запрос, положенный в переменную метода, прослеживается: предел, заданный ей раньше,
 # засчитывается. `Запрос{…}.Выполнить()` и прочие `Выполнить` без `КлиентHttp` — не находка.
-_HTTP_CLIENT = re.compile(r"(?<![\w.])КлиентHttp(?![\w])")
+_HTTP_CLIENT = re.compile(r"(?<![\w.])КлиентHttp\s*\.\s*\w+\s*\(")
+_CLIENT_BINDING = re.compile(r"\b(?:пер|знч|исп)\s+КлиентHttp\b|^\s*КлиентHttp\s*=(?!=)")
+
+
 _HTTP_TIMEOUT = re.compile(r"\.\s*(?:СТаймаутомЗапроса|УстановитьТаймаутЗапроса)\s*\(")
 _HTTP_EXECUTE = re.compile(r"\.\s*Выполнить\s*\(")
 _HTTP_ASSIGN = re.compile(r"^\s*(?:(?:знч|пер|исп)\s+)?(\w+)(?:\s*:\s*[^=]+?)?\s*=(?!=)\s*(.+)$", re.DOTALL)
@@ -3975,10 +4069,12 @@ def http_without_timeout(source: SourceFile) -> Iterable[Diagnostic]:
     for name, line, _annotations, header, body in _methods_with_headers(source.text):
         # Имя переменной → задан ли предел ожидания запроса у клиента или запроса в ней
         http: dict[str, bool] = {}
+        shadowed = "КлиентHttp" in _PARAM_NAME.findall(header)
         first = line + header.count("\n") + 1
         for n, stmt in _statements([(first + k, text) for k, text in enumerate(body)]):
             uses = _http_vars_in(stmt, http)
-            is_http = bool(_HTTP_CLIENT.search(stmt)) or bool(uses)
+            shadowed = shadowed or bool(_CLIENT_BINDING.search(stmt))
+            is_http = bool(uses) or (not shadowed and bool(_HTTP_CLIENT.search(stmt)))
             limited = bool(_HTTP_TIMEOUT.search(stmt)) or any(http[v] for v in uses)
             if is_http and _HTTP_EXECUTE.search(stmt) and not limited:
                 out.append(Diagnostic(
@@ -4094,6 +4190,7 @@ def http_response_without_no_store(source: SourceFile) -> Iterable[Diagnostic]:
         numbered = [(first + k, text) for k, text in enumerate(body)]
         raw = _statements(numbered, keep_literals=True)
         maps = _literal_maps(raw)
+        shadowed = "КлиентHttp" in _PARAM_NAME.findall(header)
         data_vars: set[str] = set()
         for (n, stmt), (_n, raw_stmt) in zip(_statements(numbered), raw):
             a = _HTTP_ASSIGN.match(stmt)
@@ -4104,7 +4201,8 @@ def http_response_without_no_store(source: SourceFile) -> Iterable[Diagnostic]:
                 else:
                     data_vars.discard(a.group(1))
             m = _SET_BODY.search(stmt)
-            if not m or _HTTP_CLIENT.search(stmt):
+            shadowed = shadowed or bool(_CLIENT_BINDING.search(stmt))
+            if not m or (not shadowed and _HTTP_CLIENT.search(stmt)):
                 continue
             rm = _SET_BODY.search(raw_stmt)
             if rm and _constant(",".join(_call_args(raw_stmt, rm.end() - 1)), maps):
@@ -4133,7 +4231,8 @@ _PR27_SECRET_WORD = r"(?:Токен|Секрет|Пароль|Token|Secret|Passw
 _PR27_SECRET_NAME = re.compile(
     rf"(?<![\w])(?:\w*{_PR27_SECRET_WORD}\w*(?![\w])|\w*(?:Подпись|Signature)\w*(?=\s*\())")
 _PR27_HEADER_READ = re.compile(r"\.\s*(?:Заголовки|Headers)\s*\.\s*(?:ПолучитьПервый|Получить|GetFirst|Get)\s*\(")
-_PR27_ENUM_VALUE = re.compile(r"^\s*(?:Вид\w*|Виды\w*|\w*Перечисление\w*)\s*\.\s*\w+\s*$")
+ENUMS_ENV = "XBSL_SONAR_ENUMS"
+_PR27_ENUM_VALUE = re.compile(r"^\s*(\w+)\s*\.\s*\w+\s*$")
 _PR27_NOT_SECRET_SIDE = re.compile(
     r'^\s*(?:""|-?\d+(?:\.\d+)?|Неопределено|Undefined|Истина|Ложь|True|False|Null|NULL)\s*$'
     r"|\.\s*(?:Длина|Размер|Пусто|Length|Size|IsEmpty)\s*\(\s*\)\s*$")
@@ -4165,7 +4264,7 @@ def _pr27_operand(stmt: str, pos: int, step: int) -> str:
 
 
 def _pr27_secret_side(expr: str, secret: dict[str, str]) -> str | None:
-    if not expr or _PR27_NOT_SECRET_SIDE.search(expr) or _PR27_ENUM_VALUE.match(expr):
+    if not expr or _PR27_NOT_SECRET_SIDE.search(expr):
         return None
     if _PR27_HEADER_READ.search(expr):
         return "значение заголовка запроса"
@@ -4185,6 +4284,12 @@ def secret_compared_in_variable_time(source: SourceFile) -> Iterable[Diagnostic]
     out: list[Diagnostic] = []
     for name, line, _annotations, header, body in _methods_with_headers(source.text):
         secret: dict[str, str] = {}
+        types = dict(_TYPED_PARAMETER.findall(header))
+        enums = set(os.environ.get(ENUMS_ENV, "").split(","))
+
+        def enum_value(expr: str, other: str) -> bool:
+            m = _PR27_ENUM_VALUE.fullmatch(expr)
+            return bool(m and m[1] not in types and (m[1] in enums or types.get(other) == m[1]))
         first = line + header.count("\n") + 1
         for n, stmt in _statements([(first + k, text) for k, text in enumerate(body)]):
             for m in _PR27_COMPARE.finditer(stmt):
@@ -4194,7 +4299,7 @@ def secret_compared_in_variable_time(source: SourceFile) -> Iterable[Diagnostic]
                     continue
                 if _PR27_NOT_SECRET_SIDE.search(left) or _PR27_NOT_SECRET_SIDE.search(right):
                     continue
-                if _PR27_ENUM_VALUE.match(left) or _PR27_ENUM_VALUE.match(right):
+                if enum_value(left, right) or enum_value(right, left):
                     continue
                 why = _pr27_secret_side(left, secret) or _pr27_secret_side(right, secret)
                 if why is None:

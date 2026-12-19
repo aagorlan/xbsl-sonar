@@ -2044,15 +2044,18 @@ _ACCESS_SWITCH = re.compile(
     r"""^(\s*)(-\s+)?(Видимость|Доступность|Visible|Enabled):\s*(['"]?)=\s*(.*?)\4\s*$""")
 _RIGHT_EXPRESSION = re.compile(r"(\w+)\s*\.\s*(?:ЕстьПраво|HasRight)\s*\(\s*\)")
 _GUARD_CALL = re.compile(r"(?:(\w+)\s*\.\s*)?(\w+)\s*\(\s*\)")
-_PLATFORM_ADMIN_FIELDS = {"Администратор", "ДанныеПользователя.Администратор",
-                          "Administrator", "UserData.Administrator"}
+_INTERFACE_FIELD = re.compile(r"(?:(\w+)\s*\.\s*)?(\w+)")
+_CURRENT_ADMIN = re.compile(
+    r"(?:Пользователи\.ТекущийПользователь\.Администратор|Users\.CurrentUser\.Administrator)")
 
 
 def interface_right_condition(expression: str, own: str, rights: set[str],
                               guards: set[str]) -> bool:
     """Распознать положительное условие права. Не считать дизъюнкцию ограничением."""
     expression = expression.strip()
-    if expression in _PLATFORM_ADMIN_FIELDS:
+    if match := _INTERFACE_FIELD.fullmatch(expression):
+        return f"field:{match[1] or own}.{match[2]}" in guards
+    if _CURRENT_ADMIN.fullmatch(expression):
         return True
     if match := _RIGHT_EXPRESSION.fullmatch(expression):
         if match[1] in rights:

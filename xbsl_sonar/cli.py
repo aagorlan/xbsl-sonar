@@ -557,6 +557,15 @@ _RIGHT_METADATA = re.compile(r"^(?:ВидЭлемента|ElementKind):[ 	]*(?:�
 _RETURN_CONDITION = re.compile(r"(?:возврат|return)[ 	]+([^;\n]+)\s*;?\s*")
 
 
+_ADMIN_QUERY = re.compile(
+    r"(?:возврат|return)\s+(?:Запрос|Query)\s*\{[^}]*"
+    r"%\{(?:Пользователи\.ТекущийПользователь|Users\.CurrentUser)\}[^}]*\}"
+    r"[.\w()?]+\.(?:Администратор|Administrator)(?:\s*\?\?\s*(?:Ложь|False))?\s*;?", re.S)
+_FIELD_ASSIGNMENT = re.compile(
+    r"\s*(?:(?:возврат новый|return new)\s+\w+\.\w+\(\s*)?"
+    r"(\w+)\s*=(?!=)\s*([^,;]+?)\s*[,;]?\s*")
+
+
 def interface_access_index(paths: list[str]) -> tuple[set[str], set[str]]:
     rights: set[str] = set()
     for path in map(Path, paths):
@@ -568,13 +577,31 @@ def interface_access_index(paths: list[str]) -> tuple[set[str], set[str]]:
             if _RIGHT_METADATA.search(text) and (name := _YAML_NAME.search(text)):
                 rights.add(name[1])
     bodies, _ = _bodies(paths, unique_methods=True)
-    guards = admin_methods(paths)
-    conditions = {key: match[1] for key, lines in bodies.items()
-                  if (match := _RETURN_CONDITION.fullmatch("\n".join(lines).strip()))}
+    guards: set[str] = set()
+    conditions: dict[str, str] = {}
+    fields: dict[str, set[str]] = {}
+    for key, lines in bodies.items():
+        own = key.split(".")[0]
+        body = "\n".join(lines).strip()
+        if match := _RETURN_CONDITION.fullmatch(body):
+            conditions[key] = match[1]
+        elif (_ADMIN_QUERY.fullmatch(body) and _CURRENT_USER.search(body)
+              and _ADMIN.search(body)):
+            guards.add(key)
+        for line in lines:
+            if match := _FIELD_ASSIGNMENT.fullmatch(line):
+                value = match[2].strip()
+                if value.endswith(")") and value.count(")") == value.count("(") + 1:
+                    value = value[:-1].rstrip()
+                fields.setdefault(f"{own}.{match[1]}", set()).add(value)
+    # Несколько разных источников не доказывают ограничение доступа.
+    for field, values in fields.items():
+        if len(values) == 1:
+            conditions[f"field:{field}"] = next(iter(values))
     while True:
         found = {key for key, condition in conditions.items()
                  if key not in guards
-                 and interface_right_condition(condition, key.split(".")[0], rights, guards)}
+                 and interface_right_condition(condition, key.removeprefix("field:").split(".")[0], rights, guards)}
         if not found:
             return rights, guards
         guards.update(found)

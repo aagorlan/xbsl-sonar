@@ -21,6 +21,12 @@ def data_dir(tmp_path_factory) -> Path:
 
 def check(tmp_path, monkeypatch, data_dir, files: dict[str, str],
           *extra: str) -> tuple[int, list[dict]]:
+    files.setdefault("Сеанс.xbsl", """
+        статический метод ПараметрыКлиента(): Сеанс.Параметры
+            возврат новый Сеанс.Параметры(Допуск = Админ.ЭтоАдминистратор(),
+                                          Цвет = 1)
+        ;
+    """)
     for name, code in files.items():
         path = tmp_path / "компоненты" / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,7 +49,7 @@ LIST_YAML = """
                 -
                     Тип: Группа
                     Имя: ГруппаКоманд
-                    Видимость: =ДанныеПользователя.Администратор
+                    Видимость: =Сеанс.Допуск
                     Содержимое:
                         -
                             Тип: Кнопка
@@ -146,7 +152,7 @@ def test_check_in_called_method_is_not_a_finding(tmp_path, monkeypatch, data_dir
 
 def test_button_visible_to_all_is_not_a_finding(tmp_path, monkeypatch, data_dir):
     rc, found = check(tmp_path, monkeypatch, data_dir, {
-        "СписокКоманд.yaml": LIST_YAML.replace("Видимость: =ДанныеПользователя.Администратор",
+        "СписокКоманд.yaml": LIST_YAML.replace("Видимость: =Сеанс.Допуск",
                                                "Видимость: =ЕстьКоманды"),
         "СписокКоманд.xbsl": LIST_XBSL.format(проверка=""),
         "Команды.xbsl": COMMANDS, "Админ.xbsl": ADMIN})
@@ -165,7 +171,7 @@ FORM_YAML = """
                     Тип: Флажок
                     Имя: ФлажокОбщая
                     Значение: =Объект.Общая
-                    Видимость: =Администратор
+                    Видимость: =Сеанс.Допуск
                 -
                     Тип: ПолеВвода<Строка>
                     Имя: Заголовок
@@ -354,13 +360,30 @@ def test_vendor_democrm_matches_review(tmp_path, monkeypatch, data_dir):
     ("не Редактирование.ЕстьПраво()", False),
     ("Редактирование.ЕстьПраво() или ЕстьКоманды", False),
     ("АдминистраторПанели", False),
+    ("Администратор", False),
+    ("ДанныеПользователя.Администратор", False),
+    ("UserData.Administrator", False),
+    ("Сеанс.Допуск", True),
+    ("не Сеанс.Допуск", False),
+    ("Сеанс.Допуск или Открыто", False),
+    ("Доступно", True),
+    ("Проверки.Запрет()", False),
 ])
 def test_interface_action_right(tmp_path, monkeypatch, data_dir, condition, found):
+    form = LIST_XBSL + """
+    метод Настроить()
+        Доступно = Сеанс.Допуск
+    ;
+    """
     _, findings = check(tmp_path, monkeypatch, data_dir, {
-        "СписокКоманд.yaml": LIST_YAML.replace("ДанныеПользователя.Администратор", condition),
-        "СписокКоманд.xbsl": LIST_XBSL.format(проверка="исп КонтекстДоступа.Привилегированный()"),
+        "СписокКоманд.yaml": LIST_YAML.replace("Сеанс.Допуск", condition),
+        "СписокКоманд.xbsl": form.format(проверка="исп КонтекстДоступа.Привилегированный()"),
         "Редактирование.yaml": "ВидЭлемента: ПравоНаДействие\nИмя: Редактирование\n",
+        "Админ.xbsl": ADMIN,
         "Проверки.xbsl": """
+            метод Запрет(): Булево
+                возврат не Админ.ЭтоАдминистратор()
+            ;
             метод Можно(): Булево
                 возврат Определить()
             ;
@@ -374,7 +397,7 @@ def test_interface_action_right(tmp_path, monkeypatch, data_dir, condition, foun
 def test_action_right_is_enforced_on_server(tmp_path, monkeypatch, data_dir):
     _, findings = check(tmp_path, monkeypatch, data_dir, {
         "СписокКоманд.yaml": LIST_YAML.replace(
-            "ДанныеПользователя.Администратор", "Редактирование.ЕстьПраво()"),
+            "Сеанс.Допуск", "Редактирование.ЕстьПраво()"),
         "СписокКоманд.xbsl": LIST_XBSL.format(
             проверка="Редактирование.Проверить()\n        исп КонтекстДоступа.Привилегированный()"),
         "Редактирование.yaml": "ВидЭлемента: ПравоНаДействие\nИмя: Редактирование\n",
@@ -390,3 +413,31 @@ def test_form_can_be_nested_below_object_metadata(tmp_path, monkeypatch, data_di
         "Админ.xbsl": ADMIN,
     })
     assert len(findings) == 1
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("Полномочие.ЕстьПраво()", True),
+    ("не Полномочие.ЕстьПраво()", False),
+    ("Истина", False),
+    ("Сервис.Можно()", True),
+])
+def test_renamed_client_parameters(tmp_path, monkeypatch, data_dir, source, expected):
+    _, findings = check(tmp_path, monkeypatch, data_dir, {
+        "СписокКоманд.yaml": LIST_YAML.replace("Сеанс.Допуск", "Контекст.Разрешение"),
+        "СписокКоманд.xbsl": LIST_XBSL.format(проверка="исп КонтекстДоступа.Привилегированный()"),
+        "Полномочие.yaml": "ВидЭлемента: ПравоНаДействие\nИмя: Полномочие\n",
+        "Контекст.xbsl": f"""
+            статический метод Подготовить(): Контекст.Параметры
+                возврат новый Контекст.Параметры(Разрешение = {source})
+            ;
+        """,
+        "Сервис.xbsl": """
+            метод Можно(): Булево
+                возврат Запрос{
+                    ВЫБРАТЬ Пользователи.Администратор ИЗ Пользователи
+                    ГДЕ Пользователи.Ссылка == %{Пользователи.ТекущийПользователь}
+                }.Выполнить().ЕдинственныйИлиНеопределено()?.Администратор ?? Ложь
+            ;
+        """,
+    })
+    assert bool(findings) is expected

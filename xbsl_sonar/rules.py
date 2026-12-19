@@ -191,7 +191,7 @@ RULES: dict[str, RuleText] = {
             "(явный параметр <code>--sanitizers</code>).</li>"
             "</ul><p><b>Не находка:</b> контейнер с безопасным режимом по умолчанию — платформа "
             "запрещает в нём запуск скриптов; содержимое из ресурса; <code>innerHTML</code> "
-            "внутри функции очистки или со строковым литералом; находка из перечня согласованных "
+            "внутри функции очистки, со строковым литералом или по индексу таблицы строковых литералов; находка из перечня согласованных "
             "(параметр <code>--agreed</code>: строка <code>путь: ПР-04 Ключ — причина</code>, "
             "ключ — начало сообщения до двоеточия).</p>"
             "<p><b>Как исправить:</b> оставить безопасный режим; если скрипт нужен — давать "
@@ -377,7 +377,7 @@ RULES: dict[str, RuleText] = {
             "обращений <code>--incident-sinks</code>.</p>"
             "<p><b>Не находка:</b> сверка с текущим пользователем или проверка права до чтения "
             "(своё читает сам человек); выборка только измерений и <code>КОЛИЧЕСТВО</code>; серверный "
-            "метод без доступа с клиента (рассылка, удаление); <code>Представление()</code> ссылки, "
+            "метод без доступа с клиента (рассылка, удаление); представление ссылки без признаков ПДн, "
             "коды и тело ответа сервиса, литерал без подстановки.</p>"
             "<p><b>Как исправить:</b> записать доступ в журнал при чтении чужих ПДн или сверить, "
             "что читается своё; в сообщение ошибки писать ссылку или код записи, а не значение.</p>"
@@ -1094,6 +1094,23 @@ def access_in_loop(source: SourceFile) -> Iterable[Diagnostic]:
     return out
 
 
+_ACCESS_MODULES = {"КонтрольДоступа", "AccessControl"}
+_CONTEXT_MODULES = {"КонтекстДоступа", "AccessContext"}
+
+
+def _qualified_call(toks: list, i: int, modules: set[str], names: set[str]) -> bool:
+    return (toks[i].value in names and i >= 2 and toks[i - 1].value == "."
+            and toks[i - 2].value in modules and (i < 3 or toks[i - 3].value != ".")
+            and i + 1 < len(toks) and toks[i + 1].value == "(")
+
+
+def _right_at(toks: list, i: int) -> bool:
+    if toks[i].value not in _RIGHT_CHECK:
+        return False
+    rights = set(os.environ.get(INTERFACE_RIGHTS_ENV, "").split(","))
+    return _qualified_call(toks, i, _ACCESS_MODULES | rights, _RIGHT_CHECK)
+
+
 def _current_user_at(toks: list, i: int) -> bool:
     """Свойство платформы, без одноимённых параметров и полей других объектов."""
     return (toks[i].value in _CURRENT_USER and i >= 2 and toks[i - 1].value == "."
@@ -1205,9 +1222,9 @@ def reference_from_client(source: SourceFile) -> Iterable[Diagnostic]:
                     method = None
                 frames.pop()
         elif method is not None and t.kind == "IDENT":
-            if t.value in _PRIVILEGED:
+            if _privileged_at(toks, i):
                 method[4] = True
-            elif t.value in _RIGHT_CHECK and not method[4]:
+            elif _right_at(toks, i) and not method[4]:
                 method[5] = True
             elif _current_user_at(toks, i) and t.line == condition and not method[4]:
                 method[5] = True
@@ -1234,9 +1251,22 @@ def _privileged_at(toks: list, i: int) -> bool:
     `ПривилегированныйРежим = Истина` в аргументах (`ГрупповаяОперация.Начать`)."""
     t = toks[i]
     if t.value in _PRIVILEGED:
-        return i + 1 < len(toks) and toks[i + 1].value == "("
-    return (t.value in _GROUP_PRIVILEGED and i + 2 < len(toks) and toks[i + 1].value == "="
-            and toks[i + 2].value in _TRUE)
+        return _qualified_call(toks, i, _CONTEXT_MODULES, _PRIVILEGED)
+    if not (t.value in _GROUP_PRIVILEGED and i + 2 < len(toks)
+            and toks[i + 1].value == "=" and toks[i + 2].value in _TRUE):
+        return False
+    depth = 0
+    for j in range(i - 1, -1, -1):
+        if toks[j].value == ")":
+            depth += 1
+        elif toks[j].value == "(":
+            if not depth:
+                return j >= 3 and _qualified_call(
+                    toks, j - 1, {"ГрупповаяОперация", "GroupOperation"}, {"Начать", "Start"})
+            depth -= 1
+        elif toks[j].value == ";":
+            break
+    return False
 
 
 def _line_start(toks: list, i: int) -> int:
@@ -1300,7 +1330,7 @@ def privileged_from_client(source: SourceFile) -> Iterable[Diagnostic]:
                         f"через «исп» в том методе, где оно нужно.",
                     ))
             elif method is not None:
-                if t.value in _RIGHT_CHECK and not method[3]:
+                if _right_at(toks, i) and not method[3]:
                     method[4] = True
                 elif _current_user_at(toks, i) and t.line == condition:
                     method[4] = True
@@ -1346,8 +1376,9 @@ def perimeter(source: SourceFile) -> Iterable[Diagnostic]:
                     f"внести в перечень периметра; нет — закрыть.",
                 ))
     elif source.kind == "xbsl" and _pair_unauthenticated(source):
-        for t in code_tokens(source):
-            if t.kind == "IDENT" and t.value in _PRIVILEGED:
+        toks = code_tokens(source)
+        for i, t in enumerate(toks):
+            if t.kind == "IDENT" and _privileged_at(toks, i):
                 out.append(Diagnostic(
                     source.rel, t.line, t.col, "ПР-03", Severity.WARNING,
                     f"{t.value}: повышение прав в модуле элемента для неаутентифицированных — "
@@ -1367,10 +1398,40 @@ _CALL = re.compile(r"^=\s*(\w+)\(\)$")
 # Подстановка в ресурс безопасна, если в подставляемом экранирован `<`: тогда ни тег,
 # ни `</script>` из данных не закроют скрипт и не откроют свой
 _ESCAPED_LT = re.compile(r"\.Заменить\(\s*\"<\"\s*,\s*\"\\\\u003c\"\s*\)")
-_CONSTANT_RHS = re.compile(r"^(?:\s|\(|\)|\|\||\+|'[^']*'|\"[^\"]*\"|[A-ZА-ЯЁ_][A-ZА-ЯЁ0-9_]*(?:\[[^\]]*\])?)*$")
 _JS_STRING = r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\$]|\$(?!\{))*`)"""
 _JS_LITERAL_RHS = re.compile(rf"(?:\s|\(|\)|\+|\|\||{_JS_STRING})+")
+_JS_ENTRY = rf"(?:[\w$]+|{_JS_STRING})\s*:\s*{_JS_STRING}"
+_JS_TABLE = re.compile(
+    rf"\b(?:var|const|let)\s+([\w$]+)\s*=\s*\{{\s*{_JS_ENTRY}"
+    rf"(?:\s*,\s*{_JS_ENTRY})*\s*,?\s*\}}(?=\s*(?:;|$))")
+_JS_LOOKUP = re.compile(r"(?<![\w$.])([\w$]+)\s*\[[\w$.]+\]")
 
+
+def _literal_tables(text: str) -> dict[str, int]:
+    """Принимаем только однозначную таблицу строк без последующих записей."""
+    # Убираем комментарии и содержимое строк, сохраняя смещения и динамические шаблоны.
+    def mask(m: re.Match) -> str:
+        value = m[0]
+        if value.startswith("/"):
+            return " " * len(value)
+        return "''" + " " * (len(value) - 2)
+
+    code = re.sub(rf"{_JS_STRING}|//[^\n]*|/\*[\s\S]*?\*/", mask, text)
+    tables = {}
+    for match in _JS_TABLE.finditer(code):
+        name = match[1]
+        writes = re.findall(rf"(?<![\w$.]){re.escape(name)}\s*(?:\[[^\]]+\]|\.[\w$]+)?\s*"
+                            r"(?:\+?=(?!=)|\|\|=|\?\?=)", code)
+        if len(writes) == 1:
+            tables[name] = match.end()
+    return tables
+
+
+def _literal_lookup(rhs: str, tables: dict[str, int], pos: int) -> bool:
+    def lookup(m: re.Match) -> str:
+        return "''" if tables.get(m[1], pos + 1) <= pos else m[0]
+
+    return bool(_JS_LITERAL_RHS.fullmatch(_JS_LOOKUP.sub(lookup, rhs)))
 
 
 def _method_body(text: str, name: str) -> str | None:
@@ -1493,6 +1554,7 @@ def unsanitized_html(source: SourceFile) -> Iterable[Diagnostic]:
         text = source.text
         clean = _sanitizers()
         functions = _function_ranges(text)
+        tables = _literal_tables(text) if ".innerHTML" in text else {}
         for m in _INNER_HTML.finditer(text):
             start = m.end(1) - 1
             literal = _JS_LITERAL_RHS.match(text, start)
@@ -1500,11 +1562,8 @@ def unsanitized_html(source: SourceFile) -> Iterable[Diagnostic]:
                 continue
             end = text.find(";", start)
             rhs = text[start:end if end >= 0 else len(text)]
-            if _CONSTANT_RHS.fullmatch(rhs):
-                symbols = re.findall(r"(?<![\w.])([A-ZА-ЯЁ_][A-ZА-ЯЁ0-9_]*)\[", rhs)
-                if symbols and all(re.search(rf"\b(?:const|let|var)\s+{re.escape(name)}\s*=\s*\{{", text)
-                                   for name in symbols):
-                    continue
+            if _literal_lookup(rhs, tables, m.start()):
+                continue
             pos = m.start()
             inner = [f for f in functions if f[1] <= pos <= f[2]]
             surrounding = min(inner, key=lambda f: f[2] - f[1])[0] if inner else None
@@ -2243,7 +2302,8 @@ def _field_checked(module: tuple[str, str], field: str, identity: set[str]) -> b
     if not re.search(rf"(?<![\w]){re.escape(field)}(?![\w])", body):
         return False
     for q, name in _TEXT_CALL.findall(body):
-        if name in _RIGHT_CHECK or f"{q or own}.{name}" in identity:
+        if ((name in _RIGHT_CHECK and q in _ACCESS_MODULES)
+                or f"{q or own}.{name}" in identity):
             return True
     return False
 
@@ -2371,7 +2431,7 @@ def _secret_in_yaml(source: SourceFile) -> list[Diagnostic]:
                 name = _literal(key.group(3))
             else:
                 kind = _literal(key.group(3))
-        if _SECRET_NAME.search(name) or _APP_SECRET.search(kind):
+        if _SECRET_NAME.search(name) or _APP_SECRET.fullmatch(kind.removesuffix("?")):
             out.append(Diagnostic(
                 source.rel, n + 1, ind + 1, "ПР-06", Severity.WARNING,
                 f"Секрет {name or kind}: значение по умолчанию задано строкой в описании элемента — "
@@ -2465,9 +2525,7 @@ def _journaled() -> frozenset[str]:
 
 
 def _pd_sensitive(expr: str) -> str | None:
-    """Имя ПДн или секрета в выражении подстановки; `Представление()` ссылки — не ПДн."""
-    if "Представление" in expr or "Presentation" in expr:
-        return None
+    """Имена полей и переменных в подстановке проверяются по отдельности."""
     for name in _PD_IDENT.findall(expr):
         if name in _PD_EXACT or _PD_NAME.search(name) or _SECRET_NAME.search(name):
             return name
@@ -2495,10 +2553,20 @@ def _calls_any(text: str, own: str, keys: frozenset[str]) -> bool:
     return any(f"{q or own}.{name}" in keys for q, name in _TEXT_CALL.findall(text))
 
 
+_USER_PROPERTY = re.compile(r"(?<![\w.])(?:Пользователи|Users)\s*\.\s*(?:ТекущийПользователь|CurrentUser)\b")
+_ACCESS_CALL = re.compile(r"(?<![\w.])(?:КонтрольДоступа|AccessControl)\s*\.\s*"
+                          r"(?:ЕстьПраво|ПроверитьПраво|HasRight|CheckRight)\s*\(")
+
+
+def _without_literals(text: str) -> str:
+    return re.sub(r'"(?:[^"\n]|"")*"|//[^\n]*', ' ', text)
+
+
 def _pd_reads_xbsl(source: SourceFile, entities: dict[str, set[str]]) -> list[Diagnostic]:
     own = source.path.name.split(".")[0]
     identity = frozenset(filter(None, os.environ.get(IDENTITY_ENV, "").split(",")))
     journaled = _journaled()
+    rights = set(os.environ.get(INTERFACE_RIGHTS_ENV, "").split(","))
     out: list[Diagnostic] = []
     methods: list[tuple[str, int, set[str], list[str]]] = []
     pending: set[str] = set()
@@ -2526,9 +2594,11 @@ def _pd_reads_xbsl(source: SourceFile, entities: dict[str, set[str]]) -> list[Di
         entity = entity or _query_reads(body, entities)
         if entity is None:
             continue
-        if (_calls_any(body, own, journaled) or _calls_any(body, own, identity)
-                or re.search(r"(?<![\w])(?:ТекущийПользователь|CurrentUser|ПроверитьПраво|ЕстьПраво"
-                             r"|CheckRight|HasRight)\b", body)):
+        code = _without_literals(body)
+        if (_calls_any(code, own, journaled) or _calls_any(code, own, identity)
+                or _USER_PROPERTY.search(code) or _ACCESS_CALL.search(code)
+                or any(q and q in rights and name in _RIGHT_CHECK
+                       for q, name in _TEXT_CALL.findall(code))):
             continue
         out.append(Diagnostic(
             source.rel, line, 1, "ПР-07", Severity.WARNING,

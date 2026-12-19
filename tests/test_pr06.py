@@ -157,3 +157,17 @@ def test_yaml_default_before_name_or_type(tmp_path, monkeypatch, data_dir):
     """})
     assert rc == 1
     assert [finding["line"] for finding in found] == [4, 8]
+
+
+@pytest.mark.parametrize("kind, count", [
+    ("СекретПриложения?", 1), ("ApplicationSecret", 1),
+    ("АрхивСекретПриложения", 0), ("ApplicationSecretHistory", 0),
+])
+def test_platform_type_is_not_a_substring(tmp_path, monkeypatch, data_dir, kind, count):
+    _, findings = check(tmp_path, monkeypatch, data_dir, {"Поля.yaml": f"""
+        Свойства:
+            - Имя: Значение
+              Тип: {kind}
+              ЗначениеПоУмолчанию: a8Fk2LmQ9zXw
+    """})
+    assert len(findings) == count

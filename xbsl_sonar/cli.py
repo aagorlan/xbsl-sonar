@@ -25,7 +25,7 @@ from pathlib import Path
 
 from xbsl_sonar import __version__, data, report
 from xbsl_sonar.rules import (_ACCESS_CALL, _USER_PROPERTY, _without_literals,
-                               INTERFACE_RIGHTS_ENV, INTERFACE_GUARDS_ENV, INTERFACE_ROOTS_ENV, interface_right_condition, ADMIN_ENV, DATA_ENV, IDENTITY_ENV, UPLOAD_ENV, INCIDENT_SINKS_ENV, MAX_ACCESSES_ENV,
+                               ENUMS_ENV, INTERFACE_RIGHTS_ENV, INTERFACE_GUARDS_ENV, INTERFACE_ROOTS_ENV, interface_right_condition, ADMIN_ENV, DATA_ENV, IDENTITY_ENV, UPLOAD_ENV, INCIDENT_SINKS_ENV, MAX_ACCESSES_ENV,
                                UNBOUNDED_ENV, QUERIED_ENV,
                                MIN_PERIOD_ENV, PD_ENTITIES_ENV, PD_JOURNAL_ENV, PD_JOURNALED_ENV,
                                RULE_IDS, RULES, SANITIZERS_ENV, SERVER_ENV, UNGUARDED_ENV)
@@ -257,7 +257,7 @@ _TOP_N = re.compile(r"(?:ПЕРВЫЕ|TOP)\s+%\{?\s*(\w+)", re.IGNORECASE)
 # Обращение к данным или наружу в одном витке
 _STEP_ACCESS = re.compile(r"(?<![\w.])(?:Запрос|Query)\s*\{"
                           r"|\.\s*(?:ЗагрузитьОбъект|ЗагрузитьЗапись|LoadObject|LoadRecord|Записать|Write)\s*\("
-                          r"|(?<![\w.])[А-ЯЁA-Z]\w*\s*\.\s*(?:Удалить|Delete)\s*\((?!\s*\d)"
+                          r"|(?<![\w.])[^\W\d]\w*\s*\.\s*(?:Удалить|Delete)\s*\((?!\s*\d)"
                           r"|(?:КлиентHttp|HttpClient|ЭлектроннаяПочта|Email)\s*\.\s*\w*(?:Отправить|Send)\w*\s*\(")
 _REQUEST_DATA = re.compile(r"\.\s*(?:Тело|Параметры|Заголовки|Body|Parameters|Headers)\b")
 _HTTP_REQUEST = re.compile(r"(\w+)\s*:\s*(?:HttpСервисЗапрос|HttpServiceRequest)\s*[,)]")
@@ -515,7 +515,6 @@ def pd_entities(paths: list[str], names: list[str]) -> str:
     return ",".join(f"{n}:{'|'.join(d)}" for n, d in dims.items())
 
 
-_WORD = re.compile(r"[^\W\d]\w*")
 _LIST_FIELD = re.compile(r"^\s*(?:-\s+)?(?:Поле|Выражение|Отбор|Таблица):\s*(.+?)\s*$")
 
 
@@ -531,27 +530,59 @@ def _query_bodies(text: str) -> list[str]:
     return out
 
 
-def queried_words(paths: list[str]) -> set[str]:
-    """Слова запросов проекта и отборов, сортировки и выражений динамических списков (для ПР-20).
+_QUERY_TABLE = re.compile(
+    r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(\w+)(?:\s+(?:КАК|AS)\s+(\w+))?", re.I)
+_QUALIFIED_FIELD = re.compile(r"(?<![\w.%&])([\w]+)\s*\.\s*(\w+)")
+_LIST_TABLE = re.compile(r"^\s*(?:-\s+)?(?:Таблица|Table):\s*(\w+)\s*$", re.M)
 
-    Набор широкий: поле, имя которого встретилось хоть где-то в запросе, считается
-    используемым — ложная находка дороже пропуска.
-    """
-    words: set[str] = set()
+
+def _query_fields(text: str, tables: set[str] | None = None) -> set[str]:
+    """Учитывать поле в своей таблице, в том числе при обращении через псевдоним."""
+    code = _without_literals(text)
+    aliases = {t: t for t in tables or ()}
+    for table, alias in _QUERY_TABLE.findall(code):
+        aliases[table] = table
+        if alias:
+            aliases[alias] = table
+    fields = {f"{aliases.get(q, q)}.{field}" for q, field in _QUALIFIED_FIELD.findall(code)}
+    bare = _QUALIFIED_FIELD.sub(" ", _QUERY_TABLE.sub(" ", code))
+    # Для неквалифицированных полей нельзя выбрать одну таблицу соединения.
+    sources = set(aliases.values())
+    for field in re.findall(r"(?<![\w.%&])[^\W\d]\w*", bare):
+        fields.update(f"{table}.{field}" for table in sources)
+    return fields
+
+
+def queried_words(paths: list[str]) -> set[str]:
+    """Пары таблица.поле из запросов и выражений списков для ПР-20."""
+    fields: set[str] = set()
     for p in map(Path, paths):
         files = sorted(p.rglob("*")) if p.is_dir() else [p]
         for f in files:
             if f.suffix == ".xbql":
-                words |= set(_WORD.findall(f.read_text(encoding="utf-8")))
+                fields.update(_query_fields(f.read_text(encoding="utf-8-sig")))
             elif f.suffix == ".xbsl":
-                for body in _query_bodies(f.read_text(encoding="utf-8")):
-                    words |= set(_WORD.findall(body))
+                for body in _query_bodies(f.read_text(encoding="utf-8-sig")):
+                    fields.update(_query_fields(body))
             elif f.suffix == ".yaml":
-                for line in f.read_text(encoding="utf-8").splitlines():
-                    m = _LIST_FIELD.match(line)
-                    if m:
-                        words |= set(_WORD.findall(m.group(1)))
-    return words
+                text = f.read_text(encoding="utf-8-sig")
+                tables = set(_LIST_TABLE.findall(text))
+                for line in text.splitlines():
+                    if m := _LIST_FIELD.match(line):
+                        fields.update(_query_fields(m[1], tables))
+    return fields
+
+
+def _enum_names(paths: list[str]) -> set[str]:
+    names = set()
+    for path in map(Path, paths):
+        for f in path.rglob("*.yaml") if path.is_dir() else [path]:
+            if f.suffix == ".yaml":
+                text = f.read_text(encoding="utf-8-sig")
+                if (re.search(r"^(?:ВидЭлемента|ElementKind):\s*(?:Перечисление|Enumeration)\s*$", text, re.M)
+                        and (match := _YAML_NAME.search(text))):
+                    names.add(match[1])
+    return names
 
 
 _RIGHT_METADATA = re.compile(r"^(?:ВидЭлемента|ElementKind):[ 	]*(?:ПравоНаДействие|ActionRight)[ 	]*$", re.M)
@@ -625,7 +656,8 @@ def _run_engine(paths: list[str], data_dir: Path, rules: list[str],
            "--select", ",".join(rules), "--format", "json", *paths]
     rights, guards = access_index if access_index is not None else (
         interface_access_index(paths) if _ACCESS_RULES.intersection(rules) else (set(), set()))
-    env = dict(os.environ, **{INTERFACE_RIGHTS_ENV: ",".join(sorted(rights)),
+    env = dict(os.environ, **{ENUMS_ENV: ",".join(sorted(_enum_names(paths))) if "ПР-27" in rules else "",
+                              INTERFACE_RIGHTS_ENV: ",".join(sorted(rights)),
                               INTERFACE_ROOTS_ENV: os.pathsep.join(
                                   str(path.resolve() if path.is_dir() else path.resolve().parent)
                                   for path in map(Path, paths)),

@@ -24,14 +24,15 @@ import tempfile
 from pathlib import Path
 
 from xbsl_sonar import __version__, data, report
-from xbsl_sonar.rules import (INTERFACE_RIGHTS_ENV, INTERFACE_GUARDS_ENV, INTERFACE_ROOTS_ENV, interface_right_condition, ADMIN_ENV, DATA_ENV, IDENTITY_ENV, UPLOAD_ENV, INCIDENT_SINKS_ENV, MAX_ACCESSES_ENV,
+from xbsl_sonar.rules import (_ACCESS_CALL, _USER_PROPERTY, _without_literals,
+                               INTERFACE_RIGHTS_ENV, INTERFACE_GUARDS_ENV, INTERFACE_ROOTS_ENV, interface_right_condition, ADMIN_ENV, DATA_ENV, IDENTITY_ENV, UPLOAD_ENV, INCIDENT_SINKS_ENV, MAX_ACCESSES_ENV,
                                UNBOUNDED_ENV, QUERIED_ENV,
                                MIN_PERIOD_ENV, PD_ENTITIES_ENV, PD_JOURNAL_ENV, PD_JOURNALED_ENV,
                                RULE_IDS, RULES, SANITIZERS_ENV, SERVER_ENV, UNGUARDED_ENV)
 
 _METHOD = re.compile(r"^\s*(?:статический\s+|static\s+)?(?:метод|method)\s+(\w+)", re.IGNORECASE)
 # Одноимённый параметр может прийти от клиента. Доверяем только свойству модуля платформы.
-_CURRENT_USER = re.compile(r"(?<![\w.])(?:Пользователи|Users)\s*\.\s*(?:ТекущийПользователь|CurrentUser)\b")
+_CURRENT_USER = _USER_PROPERTY
 _QUERY = re.compile(r"(?<![\w.])(?:Запрос|Query)\s*\{")
 
 
@@ -43,9 +44,9 @@ _CACHED = re.compile(r"@ДоступноСКлиента\s*\([^)]*\bКеширо
 _ON_SERVER = {"НаСервере", "OnServer"}
 _ON_CLIENT = {"НаКлиенте", "OnClient"}
 _FROM_CLIENT = {"ДоступноСКлиента", "AvailableFromClient"}
-_PRIVILEGED = re.compile(r"(?<![\w])(?:Привилегированный|Privileged)\s*\(")
+_PRIVILEGED = re.compile(r"(?<![\w.])(?:КонтекстДоступа|AccessContext)\s*\.\s*(?:Привилегированный|Privileged)\s*\(")
 _WRITE = re.compile(r"\.(?:Записать|Удалить|УстановитьПометкуУдаления|Write|Delete|SetDeletionMark)\s*\(")
-_RIGHT_CHECK = re.compile(r"(?<![\w])(?:ПроверитьПраво|ЕстьПраво|CheckRight|HasRight)\s*\(")
+_RIGHT_CHECK = _ACCESS_CALL
 
 
 def identity_methods(paths: list[str]) -> set[str]:
@@ -58,7 +59,7 @@ def identity_methods(paths: list[str]) -> set[str]:
     относится к своему. Разбор по строкам: тело метода — от заголовка до следующего.
     """
     bodies, _ = _bodies(paths, unique_methods=True)
-    found = {key for key, lines in bodies.items() if _CURRENT_USER.search("\n".join(lines))}
+    found = {key for key, lines in bodies.items() if _CURRENT_USER.search(_without_literals("\n".join(lines)))}
     return _closure(found, bodies)
 
 
@@ -566,6 +567,9 @@ _FIELD_ASSIGNMENT = re.compile(
     r"(\w+)\s*=(?!=)\s*([^,;]+?)\s*[,;]?\s*")
 
 
+_ACCESS_RULES = {"ПР-01", "ПР-02", "ПР-05", "ПР-07"}
+
+
 def interface_access_index(paths: list[str]) -> tuple[set[str], set[str]]:
     rights: set[str] = set()
     for path in map(Path, paths):
@@ -620,7 +624,7 @@ def _run_engine(paths: list[str], data_dir: Path, rules: list[str],
     cmd = [sys.executable, "-m", "xbsl", "--data-dir", str(data_dir), "--lang", "ru",
            "--select", ",".join(rules), "--format", "json", *paths]
     rights, guards = access_index if access_index is not None else (
-        interface_access_index(paths) if "ПР-02" in rules else (set(), set()))
+        interface_access_index(paths) if _ACCESS_RULES.intersection(rules) else (set(), set()))
     env = dict(os.environ, **{INTERFACE_RIGHTS_ENV: ",".join(sorted(rights)),
                               INTERFACE_ROOTS_ENV: os.pathsep.join(
                                   str(path.resolve() if path.is_dir() else path.resolve().parent)
@@ -665,7 +669,7 @@ def _check(args) -> int:
         server_file.write_text("\n".join(sorted(server_methods(args.paths))), encoding="utf-8")
         data_file = Path(tmp) / "data.txt"
         data_file.write_text("\n".join(sorted(data_methods(args.paths))), encoding="utf-8")
-        access_index = interface_access_index(args.paths) if "ПР-02" in rules else (set(), set())
+        access_index = interface_access_index(args.paths) if _ACCESS_RULES.intersection(rules) else (set(), set())
         unguarded_file = Path(tmp) / "unguarded.txt"
         unguarded_file.write_text("\n".join(sorted(unguarded_methods(args.paths, access_index[0]))), encoding="utf-8")
         admin_file = Path(tmp) / "admin.txt"

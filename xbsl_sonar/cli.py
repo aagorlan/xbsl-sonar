@@ -1,6 +1,6 @@
 """Командная строка xbsl-sonar.
 
-    xbsl-sonar check IT [--help-dir docs/vendor] [--perimeter периметр.txt] [--sanitizers очистить]
+    xbsl-sonar check IT [--help-dir docs/vendor] [--perimeter периметр.txt] [--sanitizers имя_функции]
                     [--agreed согласовано.txt] [--min-period 60] [--max-accesses 3]
                     [--pd-entities Сущность,…] [--pd-journal Модуль.Метод,…]
                     [--incident-sinks Модуль.Метод,…]
@@ -30,7 +30,8 @@ from xbsl_sonar.rules import (INTERFACE_RIGHTS_ENV, INTERFACE_GUARDS_ENV, INTERF
                                RULE_IDS, RULES, SANITIZERS_ENV, SERVER_ENV, UNGUARDED_ENV)
 
 _METHOD = re.compile(r"^\s*(?:статический\s+|static\s+)?(?:метод|method)\s+(\w+)", re.IGNORECASE)
-_CURRENT_USER = re.compile(r"\b(?:ТекущийПользователь|CurrentUser)\b")
+# Одноимённый параметр может прийти от клиента. Доверяем только свойству модуля платформы.
+_CURRENT_USER = re.compile(r"(?<![\w.])(?:Пользователи|Users)\s*\.\s*(?:ТекущийПользователь|CurrentUser)\b")
 _QUERY = re.compile(r"(?<![\w.])(?:Запрос|Query)\s*\{")
 
 
@@ -51,11 +52,12 @@ def identity_methods(paths: list[str]) -> set[str]:
     """Методы, которые сверяют с текущим пользователем (для ПР-01), — `Модуль.Метод`.
 
     Такой метод читает `ТекущийПользователь` или вызывает другой такой метод — набор
-    замыкается по вызовам: `ПроверитьПрава()`, зовущий `ЭтоАдминистратор()`, тоже сверка.
+    замыкается по вызовам без привязки к именам прикладных методов.
+    Определения одного метода из разных файлов считаются неоднозначными.
     Модуль — имя элемента (файл `Модуль.xbsl`, `Модуль.Объект.xbsl`); вызов без модуля
     относится к своему. Разбор по строкам: тело метода — от заголовка до следующего.
     """
-    bodies, _ = _bodies(paths)
+    bodies, _ = _bodies(paths, unique_methods=True)
     found = {key for key, lines in bodies.items() if _CURRENT_USER.search("\n".join(lines))}
     return _closure(found, bodies)
 
@@ -741,8 +743,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--perimeter", help="перечень периметра для ПР-03: строки «путь: Ключ — причина»")
     c.add_argument("--agreed", help="согласованные находки ПР-02, ПР-04, ПР-05, ПР-07, ПР-16 и ПР-17: "
                                     "строки «путь: ПР-NN Ключ — причина»")
-    c.add_argument("--sanitizers", help="функции очистки разметки для ПР-04 через запятую; "
-                                        "по умолчанию «очистить»")
+    c.add_argument("--sanitizers", help="явно доверенные функции очистки разметки для ПР-04 через запятую")
     c.add_argument("--min-period", help="порог интервала таймера для ПР-16, секунды; по умолчанию 60")
     c.add_argument("--max-accesses", help="порог обращений к серверу и базе в обработчике формы "
                                           "для ПР-17; по умолчанию 3")

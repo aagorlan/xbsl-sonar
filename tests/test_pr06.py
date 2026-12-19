@@ -20,11 +20,11 @@ def data_dir(tmp_path_factory) -> Path:
 
 def check(tmp_path, monkeypatch, data_dir, files: dict[str, str]) -> tuple[int, list[dict]]:
     for name, code in files.items():
-        path = tmp_path / "IT" / "Проект" / "Основное" / name
+        path = tmp_path / "workspace" / "ExampleLibrary" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(textwrap.dedent(code).lstrip(), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    rc = cli.main(["check", "IT", "--data-dir", str(data_dir), "--rules", "ПР-06",
+    rc = cli.main(["check", str(tmp_path / "workspace" / "ExampleLibrary"), "--data-dir", str(data_dir), "--rules", "ПР-06",
                    "--json", "находки.json"])
     found = json.loads((tmp_path / "находки.json").read_text(encoding="utf-8"))["findings"]
     return rc, found
@@ -136,3 +136,24 @@ def test_yaml_expression_and_plain_attribute(tmp_path, monkeypatch, data_dir):
     """})
     assert rc == 0
     assert found == []
+
+
+def test_yaml_default_before_name_or_type(tmp_path, monkeypatch, data_dir):
+    rc, found = check(tmp_path, monkeypatch, data_dir, {"Example.yaml": """
+        ВидЭлемента: Константа
+        Name: Example
+        Attributes:
+          - DefaultValue: syntheticFixture1
+            Type: String
+            Name: ApiKey
+          - Name: Endpoint
+            DefaultValue: syntheticFixture2
+            Type: ApplicationSecret?
+          - Name: Label
+            DefaultValue: syntheticFixture3
+            Type: String
+          - Name: Password
+            Type: String
+    """})
+    assert rc == 1
+    assert [finding["line"] for finding in found] == [4, 8]

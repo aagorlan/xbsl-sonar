@@ -74,7 +74,7 @@ def test_allowed_for_all_rights_and_http_service(tmp_path, monkeypatch, data_dir
         КонтрольДоступа:
             Чтение: РазрешеноВсем
             Изменение: РазрешеноАдминистраторам
-    """}) == [("Сервис.yaml", 1), ("Сервис.yaml", 4), ("Справочник.yaml", 4)]
+    """}) == [("Сервис.yaml", 4), ("Справочник.yaml", 4)]
 
 
 def test_privileged_in_guest_module(tmp_path, monkeypatch, data_dir):
@@ -101,7 +101,6 @@ def test_perimeter_list_covers_only_named_key(tmp_path, monkeypatch, data_dir):
             ПоУмолчанию: РазрешеноВсем
     """}, """
         # перечень периметра
-        IT/Проект/Основное/Сервис.yaml: ВидЭлемента — приём сообщений
         IT/Проект/Основное/Сервис.yaml: Вызов — без входа по замыслу
     """) == [("Сервис.yaml", 5)]
 
@@ -112,4 +111,24 @@ def test_authenticated_rights_are_not_perimeter(tmp_path, monkeypatch, data_dir)
         Имя: Справочник
         КонтрольДоступа:
             Чтение: РазрешеноАутентифицированным
+    """}) == []
+
+def test_restricted_http_service_is_not_perimeter(tmp_path, monkeypatch, data_dir):
+    assert check(tmp_path, monkeypatch, data_dir, {"Endpoint.yaml": """
+        ElementKind: HttpService
+        Имя: Endpoint
+        ШаблоныUrl:
+            -
+                Шаблон: /items
+                Методы:
+                    -
+                        Метод: GET
+                        КонтрольДоступа:
+                            Разрешения:
+                                Вызов: РазрешеноАутентифицированным
+                    -
+                        Метод: POST
+                        КонтрольДоступа:
+                            Разрешения:
+                                Вызов: РазрешенияВычисляются
     """}) == []

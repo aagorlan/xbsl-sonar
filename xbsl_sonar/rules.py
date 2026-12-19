@@ -45,14 +45,15 @@ RULES: dict[str, RuleText] = {
             "<p><b>Находка:</b> метод с аннотациями <code>@НаСервере @ДоступноСКлиента</code>, "
             "у которого есть параметр типа <code>….Ссылка</code>, в теле открыт "
             "<code>КонтекстДоступа.Привилегированный()</code>, а сверки с текущим "
-            "пользователем нет. Сверка — вызов метода, который читает текущего пользователя "
-            "или сам зовёт такой метод (набор собирается по всему проверяемому коду: "
-            "<code>ПолучитьУчастника()</code>, <code>ЭтоАдминистратор()</code>, "
-            "<code>ПроверитьПрава()</code>…), либо <code>ТекущийПользователь</code> в условии "
+            "пользователем до повышения прав нет. До повышения прав анализатор ищет "
+            "вызов метода, который обращается к текущему пользователю напрямую или через "
+            "цепочку вызовов. Для этого он разбирает тела методов в проверяемых исходниках. "
+            "Имя прикладного метода может быть любым. Ещё два признака — "
+            "<code>ТекущийПользователь</code> в условии "
             "<code>если</code>, либо проверка права объекта <code>КонтрольДоступа.ПроверитьПраво</code> "
             "или <code>ЕстьПраво</code> до повышения прав. Текущий пользователь, только "
             "записанный в данные, сверкой не считается.</p>"
-            "<p><b>Не находка:</b> метод без параметров-ссылок (участник берётся на сервере); "
+            "<p><b>Не находка:</b> метод без параметров-ссылок; "
             "метод без привилегированного контекста — действуют права объекта; метод, "
             "сверяющий ссылку с текущим пользователем или проверяющий администратора; метод, "
             "которому ссылка нужна только ради типа — она встречается лишь в "
@@ -151,8 +152,7 @@ RULES: dict[str, RuleText] = {
             "<p><b>Находка:</b></p><ul>"
             "<li>в YAML — <code>РежимАутентификации: НеАутентифицированный</code>, "
             "право со значением <code>РазрешеноВсем</code> (в том числе "
-            "<code>Вызов: РазрешеноВсем</code> HTTP-сервиса), элемент "
-            "<code>ВидЭлемента: HttpСервис</code>;</li>"
+            "<code>Вызов: РазрешеноВсем</code> HTTP-сервиса);</li>"
             "<li>в XBSL — <code>КонтекстДоступа.Привилегированный()</code> в модуле элемента, "
             "у которого в паре <code>.yaml</code> задан "
             "<code>РежимАутентификации: НеАутентифицированный</code>.</li>"
@@ -188,7 +188,7 @@ RULES: dict[str, RuleText] = {
             "контейнера из пары <code>.yaml</code>, если справа не <code>Ресурс{…}</code>;</li>"
             "<li>в ресурсе <code>.html</code> / <code>.js</code> — <code>.innerHTML = …</code> "
             "со значением, которое не строковый литерал, вне функции очистки "
-            "(по умолчанию <code>очистить</code>; параметр <code>--sanitizers</code>).</li>"
+            "(явный параметр <code>--sanitizers</code>).</li>"
             "</ul><p><b>Не находка:</b> контейнер с безопасным режимом по умолчанию — платформа "
             "запрещает в нём запуск скриптов; содержимое из ресурса; <code>innerHTML</code> "
             "внутри функции очистки или со строковым литералом; находка из перечня согласованных "
@@ -971,7 +971,6 @@ DEFAULT_MAX_ACCESSES = 3
 QUERIED_ENV = "XBSL_SONAR_QUERIED"
 # Функции очистки разметки для ПР-04 — параметр `--sanitizers` команды `check`.
 SANITIZERS_ENV = "XBSL_SONAR_SANITIZERS"
-DEFAULT_SANITIZERS = ("очистить",)
 
 
 @dataclass
@@ -1095,6 +1094,13 @@ def access_in_loop(source: SourceFile) -> Iterable[Diagnostic]:
     return out
 
 
+def _current_user_at(toks: list, i: int) -> bool:
+    """Свойство платформы, без одноимённых параметров и полей других объектов."""
+    return (toks[i].value in _CURRENT_USER and i >= 2 and toks[i - 1].value == "."
+            and toks[i - 2].value in {"Пользователи", "Users"}
+            and (i < 3 or toks[i - 3].value != "."))
+
+
 def _reference_params(toks: list, i: int) -> list[str]:
     """Имена параметров метода (токен `метод` с индексом i), тип которых — `….Ссылка`."""
     k = i + 2
@@ -1203,14 +1209,14 @@ def reference_from_client(source: SourceFile) -> Iterable[Diagnostic]:
                 method[4] = True
             elif t.value in _RIGHT_CHECK and not method[4]:
                 method[5] = True
-            elif t.value in _CURRENT_USER and t.line == condition:
+            elif _current_user_at(toks, i) and t.line == condition and not method[4]:
                 method[5] = True
             elif i + 1 < len(toks) and toks[i + 1].value == "(" and not (
                     prev is not None and prev.kind == "KEYWORD" and prev.canonical == "METHOD"):
                 qualified = (prev is not None and prev.value == "." and i >= 2
                              and toks[i - 2].kind == "IDENT")
                 module = toks[i - 2].value if qualified else own
-                if f"{module}.{t.value}" in identity:
+                if not method[4] and f"{module}.{t.value}" in identity:
                     method[5] = True
         prev = t
     return out
@@ -1296,7 +1302,7 @@ def privileged_from_client(source: SourceFile) -> Iterable[Diagnostic]:
             elif method is not None:
                 if t.value in _RIGHT_CHECK and not method[3]:
                     method[4] = True
-                elif t.value in _CURRENT_USER and t.line == condition:
+                elif _current_user_at(toks, i) and t.line == condition:
                     method[4] = True
                 elif i + 1 < len(toks) and toks[i + 1].value == "(" and not (
                         prev is not None and prev.kind == "KEYWORD" and prev.canonical == "METHOD"):
@@ -1314,7 +1320,6 @@ def privileged_from_client(source: SourceFile) -> Iterable[Diagnostic]:
 _YAML_UNAUTH = re.compile(r"^\s*(РежимАутентификации|AuthenticationMode):\s*"
                           r"(НеАутентифицированный|NotAuthenticated)\s*$")
 _YAML_ALL = re.compile(r"^\s*([^\s:#][^:#]*?):\s*(РазрешеноВсем|AllowedForAll)\s*$")
-_YAML_HTTP = re.compile(r"^(ВидЭлемента|ElementKind):\s*(HttpСервис|HttpService)\s*$")
 
 
 def _pair_unauthenticated(source: SourceFile) -> bool:
@@ -1332,7 +1337,7 @@ def perimeter(source: SourceFile) -> Iterable[Diagnostic]:
     out: list[Diagnostic] = []
     if source.kind == "yaml":
         for n, line in enumerate(source.text.splitlines(), 1):
-            m = _YAML_UNAUTH.match(line) or _YAML_HTTP.match(line) or _YAML_ALL.match(line)
+            m = _YAML_UNAUTH.match(line) or _YAML_ALL.match(line)
             if m:
                 key = m.group(1).strip()
                 out.append(Diagnostic(
@@ -1363,6 +1368,9 @@ _CALL = re.compile(r"^=\s*(\w+)\(\)$")
 # ни `</script>` из данных не закроют скрипт и не откроют свой
 _ESCAPED_LT = re.compile(r"\.Заменить\(\s*\"<\"\s*,\s*\"\\\\u003c\"\s*\)")
 _CONSTANT_RHS = re.compile(r"^(?:\s|\(|\)|\|\||\+|'[^']*'|\"[^\"]*\"|[A-ZА-ЯЁ_][A-ZА-ЯЁ0-9_]*(?:\[[^\]]*\])?)*$")
+_JS_STRING = r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\$]|\$(?!\{))*`)"""
+_JS_LITERAL_RHS = re.compile(rf"(?:\s|\(|\)|\+|\|\||{_JS_STRING})+")
+
 
 
 def _method_body(text: str, name: str) -> str | None:
@@ -1396,12 +1404,23 @@ def _unsafe_containers(text: str) -> list[tuple[str, int, str]]:
             continue
         indent = len(m.group(1)) + len(m.group(2) or "")
         props: dict[str, tuple[int, str]] = {}
-        for k in range(n + 1, len(lines)):
+        first = n
+        while first > 0:
+            previous = lines[first - 1]
+            if previous.strip() and len(previous) - len(previous.lstrip()) < indent:
+                if previous.lstrip().startswith("- "):
+                    first -= 1
+                break
+            first -= 1
+        for k in range(first, len(lines)):
             row = lines[k]
             if not row.strip():
                 continue
             own = len(row) - len(row.lstrip())
-            if own < indent or (own == indent - 2 and row.lstrip().startswith("-")):
+            if k == first and k < n and own < indent and row.lstrip().startswith("- "):
+                row = " " * indent + row.lstrip()[2:]
+                own = indent
+            if own < indent:
                 break
             km = _YAML_KEY.match(row)
             if km and len(km.group(1)) == indent:
@@ -1415,7 +1434,7 @@ def _unsafe_containers(text: str) -> list[tuple[str, int, str]]:
 
 def _sanitizers() -> set[str]:
     names = set(filter(None, os.environ.get(SANITIZERS_ENV, "").split(",")))
-    return names or set(DEFAULT_SANITIZERS)
+    return names
 
 
 def _function_ranges(text: str) -> list[tuple[str, int, int]]:
@@ -1475,13 +1494,21 @@ def unsanitized_html(source: SourceFile) -> Iterable[Diagnostic]:
         clean = _sanitizers()
         functions = _function_ranges(text)
         for m in _INNER_HTML.finditer(text):
-            end = text.find(";", m.end(1) - 1)
-            rhs = text[m.end(1) - 1:end if end >= 0 else len(text)]
-            if m.group(1) in ("'", '"', "`") or _CONSTANT_RHS.match(rhs):
+            start = m.end(1) - 1
+            literal = _JS_LITERAL_RHS.match(text, start)
+            if literal and re.match(r"[;}]|$|\r?\n", text[literal.end():]):
                 continue
+            end = text.find(";", start)
+            rhs = text[start:end if end >= 0 else len(text)]
+            if _CONSTANT_RHS.fullmatch(rhs):
+                symbols = re.findall(r"(?<![\w.])([A-ZА-ЯЁ_][A-ZА-ЯЁ0-9_]*)\[", rhs)
+                if symbols and all(re.search(rf"\b(?:const|let|var)\s+{re.escape(name)}\s*=\s*\{{", text)
+                                   for name in symbols):
+                    continue
             pos = m.start()
             inner = [f for f in functions if f[1] <= pos <= f[2]]
-            if inner and min(inner, key=lambda f: f[2] - f[1])[0] in clean:
+            surrounding = min(inner, key=lambda f: f[2] - f[1])[0] if inner else None
+            if surrounding in clean:
                 continue
             line = text.count("\n", 0, pos) + 1
             col = pos - (text.rfind("\n", 0, pos) + 1) + 1
@@ -2317,17 +2344,33 @@ def _secret_in_yaml(source: SourceFile) -> list[Diagnostic]:
         m = _YAML_DEFAULT.match(line)
         if not m or not _secret_like(_literal(m.group(3))):
             continue
-        ind = len(m.group(1))
+        ind = len(m.group(1)) + (2 if line.lstrip().startswith("- ") else 0)
         name, kind = "", ""
-        for k in range(n - 1, -1, -1):
-            if lines[k].strip() and _indent(lines[k]) < ind:
+        # Scan the same mapping on either side of DefaultValue. A list item's
+        # first field can be on the dash line, one level above its other fields.
+        start = n
+        if not line.lstrip().startswith("- "):
+            while start > 0:
+                previous = lines[start - 1]
+                if previous.strip() and not previous.lstrip().startswith("#") and _indent(previous) < ind:
+                    if previous.lstrip().startswith("- "):
+                        start -= 1
+                    break
+                start -= 1
+        for k in range(start, len(lines)):
+            entry = lines[k]
+            if k > n and entry.strip() and not entry.lstrip().startswith("#") and _indent(entry) < ind:
                 break
-            key = _YAML_ITEM_KEY.match(lines[k])
-            if key and len(key.group(1)) + (2 if lines[k].lstrip().startswith("-") else 0) == ind:
-                if key.group(2) in ("Имя", "Name"):
-                    name = key.group(3)
-                else:
-                    kind = key.group(3)
+            key = _YAML_ITEM_KEY.match(entry)
+            if not key:
+                continue
+            key_indent = len(key.group(1)) + (2 if entry.lstrip().startswith("- ") else 0)
+            if key_indent != ind:
+                continue
+            if key.group(2) in ("Имя", "Name"):
+                name = _literal(key.group(3))
+            else:
+                kind = _literal(key.group(3))
         if _SECRET_NAME.search(name) or _APP_SECRET.search(kind):
             out.append(Diagnostic(
                 source.rel, n + 1, ind + 1, "ПР-06", Severity.WARNING,

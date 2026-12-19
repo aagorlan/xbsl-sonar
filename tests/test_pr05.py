@@ -262,3 +262,18 @@ def test_vendor_direct_and_group_contexts(tmp_path, monkeypatch, data_dir):
         package = next(pkg for pkg in packages if pkg in path.parts)
         actual.append((package, path.name, finding["message"].split(":")[0].split()[-1]))
     assert sorted(actual) == sorted(expected)
+
+
+@pytest.mark.parametrize("statement", [
+    "знч ЕстьПраво = Истина", "знч CheckRight = Истина",
+    "Модель.ЕстьПраво()", "Model.CheckRight()", "Модель.КонтрольДоступа.ЕстьПраво()",
+])
+def test_unrelated_name_is_not_access_control(tmp_path, monkeypatch, data_dir, statement):
+    assert check(tmp_path, monkeypatch, data_dir, f"""
+        @НаСервере @ДоступноСКлиента
+        статический метод Изменить(Вход: Строка)
+            {statement}
+            исп КонтекстДоступа.Привилегированный()
+            Реестр.Записать(Вход)
+        ;
+    """) == [("ПР-05", 2)]

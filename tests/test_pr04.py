@@ -209,3 +209,18 @@ def test_container_properties_before_type(tmp_path, monkeypatch, data_dir):
                 Тип: КонтейнерHtml
     '''}
     assert check(tmp_path, monkeypatch, data_dir, files) == [("view.yaml", 5)]
+
+
+@pytest.mark.parametrize("name", ["MAP", "map", "ЗНАЧКИ", "значки"])
+def test_lookup_uses_literal_values(tmp_path, monkeypatch, data_dir, name):
+    assert check(tmp_path, monkeypatch, data_dir, {"Ресурсы/table.js": f"""
+        const {name} = {{a: '<b>a</b>', b: "b"}};
+        view.innerHTML = {name}[i];
+        const dynamic = {{a: profile.value}};
+        view.innerHTML = dynamic[i];
+        const changed = {{a: 'ok'}};
+        changed.a = profile.value;
+        view.innerHTML = changed[i];
+        view.innerHTML = {name}[i] + profile.value;
+    """.replace("dynamic", name + "2")}) == [
+        ("table.js", 4), ("table.js", 7), ("table.js", 8)]

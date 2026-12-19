@@ -270,3 +270,18 @@ def test_vendor_package_matches_manual_review(tmp_path, monkeypatch, data_dir, p
     findings = json.loads(output.read_text(encoding="utf-8"))["findings"]
     methods = [finding["message"].split("'")[1] for finding in findings]
     assert sorted(methods) == sorted(expected)
+
+
+@pytest.mark.parametrize("statement", [
+    "знч ЕстьПраво = Истина", "знч CheckRight = Истина",
+    "Модель.ЕстьПраво()", "Model.CheckRight()", "Модель.КонтрольДоступа.ЕстьПраво()",
+])
+def test_unrelated_name_is_not_access_control(tmp_path, monkeypatch, data_dir, statement):
+    assert check(tmp_path, monkeypatch, data_dir, f"""
+        @НаСервере @ДоступноСКлиента
+        статический метод Изменить(Вход: Счета.Ссылка)
+            {statement}
+            исп КонтекстДоступа.Привилегированный()
+            Реестр.Записать(Вход)
+        ;
+    """) == [("ПР-01", 2)]

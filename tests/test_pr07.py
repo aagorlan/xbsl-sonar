@@ -218,3 +218,43 @@ def test_not_personal_in_messages(tmp_path, monkeypatch, data_dir):
             Другие.ЗарегистрироватьОшибку("Почта", "Письмо на %Адрес не ушло")
         ;
     """}, options=["--incident-sinks", "Обращения.ЗарегистрироватьОшибку"]) == []
+
+
+@pytest.mark.parametrize("statement", [
+    "знч ЕстьПраво = Истина", "знч ТекущийПользователь = 1",
+    "знч CurrentUser = 1", "Модель.ПроверитьПраво()", "User.HasRight()",
+    '// КонтрольДоступа.ЕстьПраво()', 'знч Текст = "Пользователи.ТекущийПользователь"',
+])
+def test_unrelated_names_do_not_authorize(tmp_path, monkeypatch, data_dir, statement):
+    assert check(tmp_path, monkeypatch, data_dir, {"Модуль.xbsl": f"""
+        @НаСервере @ДоступноСКлиента
+        метод Получить(Код: Строка): ПерсДанные.Запись?
+            {statement}
+            возврат новый ПерсДанные.КлючЗаписи(Код = Код).ЗагрузитьЗапись()
+        ;
+    """}) == [("Модуль.xbsl", 2)]
+
+
+def test_presentation_substring_does_not_hide_phone(tmp_path, monkeypatch, data_dir):
+    assert check(tmp_path, monkeypatch, data_dir, {"Модуль.xbsl": """
+        метод Сообщить(ПредставлениеТелефона: Строка, PhonePresentation: Строка)
+            выбросить новый ИсключениеВалидации("%ПредставлениеТелефона")
+            выбросить новый ИсключениеВалидации("%{PhonePresentation}")
+        ;
+    """}) == [("Модуль.xbsl", 2), ("Модуль.xbsl", 3)]
+
+
+def test_action_right_requires_metadata(tmp_path, monkeypatch, data_dir):
+    method = """
+        @НаСервере @ДоступноСКлиента
+        метод Получить(Код: Строка): ПерсДанные.Запись?
+            если не Доступ.ЕстьПраво()
+                возврат Неопределено
+            ;
+            возврат новый ПерсДанные.КлючЗаписи(Код = Код).ЗагрузитьЗапись()
+        ;
+    """
+    assert check(tmp_path, monkeypatch, data_dir, {
+        "Модуль.xbsl": method, "Другой.xbsl": method.replace("Доступ.", "Копия."),
+        "Доступ.yaml": "ВидЭлемента: ПравоНаДействие\nИмя: Доступ\n",
+    }) == [("Другой.xbsl", 2)]

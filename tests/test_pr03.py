@@ -132,3 +132,17 @@ def test_restricted_http_service_is_not_perimeter(tmp_path, monkeypatch, data_di
                             Разрешения:
                                 Вызов: РазрешенияВычисляются
     """}) == []
+
+
+def test_guest_variable_and_custom_method_do_not_elevate(tmp_path, monkeypatch, data_dir):
+    assert check(tmp_path, monkeypatch, data_dir, {
+        "Лендинг.yaml": ГОСТЬ,
+        "Лендинг.xbsl": """
+            метод Проверить()
+                знч Привилегированный = Истина
+                знч ПривилегированныйРежим = Истина
+                Макет.Привилегированный()
+                Layout.Privileged()
+            ;
+        """,
+    }) == [("Лендинг.yaml", 5)]
